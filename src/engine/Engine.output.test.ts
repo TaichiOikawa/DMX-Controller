@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Engine } from './Engine';
-import { createDefaultProject, defaultArtnetSettings } from '../shared/types';
+import { defaultArtnetSettings } from '../shared/types';
 
 /** Art-Net は既定で無効なので、送出パケットを見るテストでは明示的に有効化する。 */
 const artnetOn = () => ({ ...defaultArtnetSettings(), enabled: true });
 
-describe('Engine', () => {
+describe('Engine output', () => {
   it('reflects setFader into the composed output on tick', () => {
     const sent: Buffer[] = [];
     const engine = new Engine({ send: (p) => sent.push(p), artnet: artnetOn() });
@@ -39,10 +39,10 @@ describe('Engine', () => {
   it('increments the ArtDMX sequence each tick, skipping 0', () => {
     const sent: Buffer[] = [];
     const engine = new Engine({ send: (p) => sent.push(p), artnet: artnetOn() });
-    for (let i = 0; i < 3; i++) engine.tick(i);
-    expect(sent[0].readUInt8(12)).toBe(1);
-    expect(sent[1].readUInt8(12)).toBe(2);
-    expect(sent[2].readUInt8(12)).toBe(3);
+    for (let i = 0; i < 257; i++) engine.tick(i);
+    expect(sent.map(packet => packet.readUInt8(12))).toEqual([
+      ...Array.from({ length: 255 }, (_, i) => i + 1), 1, 2,
+    ]);
   });
 
   it('notifies frame listeners on each tick', () => {
@@ -83,46 +83,48 @@ describe('Engine', () => {
     expect(state.measuredHz).toBeGreaterThanOrEqual(39);
     expect(state.measuredHz).toBeLessThanOrEqual(41);
   });
-});
 
-describe('注入タイマー（scheduleProjectNotify）', () => {
-  it('間引き通知が注入タイマーに乗り、stop() で保留分が破棄される', () => {
-    const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
-    let nextId = 1;
+  it.each([false, true])('sends the same final master/blackout output to physical DMX with Art-Net enabled=%s', enabled => {
+    const packets: Buffer[] = [];
+    const frames: number[][] = [];
     const engine = new Engine({
-      send: () => {},
-      setTimeoutFn: (cb) => {
-        const id = nextId++ as unknown as ReturnType<typeof setTimeout>;
-        timers.set(id, cb);
-        return id;
-      },
-      clearTimeoutFn: (h) => void timers.delete(h),
+      send: packet => packets.push(packet),
+      sendDmx: frame => frames.push([...frame]),
+      artnet: { ...artnetOn(), enabled },
     });
-    const p = createDefaultProject();
-    p.shows = [
-      {
-        id: 'show1',
-        name: 'S',
-        sequence: [{ kind: 'cue', cue: { id: 'c1', values: {}, fadeInMs: 0 } }],
-      },
-    ];
-    engine.loadProject(p);
-    engine.loadShow('show1');
-    engine.goTo(0, 0);
+    engine.setFader(0, 200);
+    engine.setFader(511, 255);
+    engine.setMasterLevel(128);
+    engine.tick(0);
+    engine.setBlackout(true);
+    engine.tick(25);
+    engine.setBlackout(false);
+    engine.setMasterLevel(255);
+    engine.tick(50);
 
-    const onProject = vi.fn();
-    engine.onProject(onProject);
-    engine.setFader(0, 10); // CUE へのリアルタイム書き込み → trailing 通知を予約
-    expect(timers.size).toBe(1); // 生 setTimeout ではなく注入タイマーに乗る
+    const expected = Array<number>(512).fill(0);
+    expected[0] = 100;
+    expected[511] = 128;
+    expect(frames[0]).toEqual(expected);
+    expect(frames[1]).toEqual(Array(512).fill(0));
+    expected[0] = 200;
+    expected[511] = 255;
+    expect(frames[2]).toEqual(expected);
+    expect(packets).toHaveLength(enabled ? 3 : 0);
+    if (enabled) expect(packets.map(packet => [...packet.subarray(18)])).toEqual(frames);
+  });
 
-    const fire = [...timers.values()][0];
-    timers.clear();
-    fire();
-    expect(onProject).toHaveBeenCalled(); // trailing 通知が届く
-
-    engine.setFader(0, 20); // 再度予約
-    expect(timers.size).toBe(1);
-    engine.stop(); // 保留中の通知タイマーを破棄
-    expect(timers.size).toBe(0);
+  it('unsubscribes a frame listener without disrupting the other listener', () => {
+    const engine = new Engine({ send: () => {} });
+    const removed = vi.fn();
+    const remaining = vi.fn();
+    const unsubscribe = engine.onFrame(removed);
+    engine.onFrame(remaining);
+    engine.tick(0);
+    unsubscribe();
+    unsubscribe();
+    engine.tick(25);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(remaining).toHaveBeenCalledTimes(2);
   });
 });

@@ -5,9 +5,10 @@ import { projectPathFromArgv } from './openFileArgs';
 const cwd = path.resolve('work');
 
 describe('projectPathFromArgv', () => {
-  it('パッケージ版は argv[0]（exe）の次から見る', () => {
-    const argv = ['C:/Apps/DMX Console.exe', 'C:/shows/live.dmxproj'];
-    expect(projectPathFromArgv(argv, cwd, true)).toBe(path.resolve('C:/shows/live.dmxproj'));
+  it('パッケージ版は argv[0]（実行ファイル）の次から見る', () => {
+    const projectPath = path.resolve('shows', 'live.dmxproj');
+    const argv = ['/Applications/DMX Console.app/Contents/MacOS/DMX Console', projectPath];
+    expect(projectPathFromArgv(argv, cwd, true)).toBe(projectPath);
   });
 
   it('開発時は argv[1]（アプリのパス）を読み飛ばす', () => {

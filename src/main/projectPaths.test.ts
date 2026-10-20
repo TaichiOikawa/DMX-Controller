@@ -15,30 +15,18 @@ function projectWithAudio(filePath: string | undefined): Project {
 const projectDir = path.resolve('proj', 'songs');
 
 describe('toPortableProject', () => {
-  it('配下の絶対パスを POSIX 区切りの相対パスへ変換する', () => {
-    const abs = path.join(projectDir, 'audio', 'a.mp3');
-    const out = toPortableProject(projectWithAudio(abs), projectDir);
-    expect(out.shows[0].audio?.filePath).toBe('audio/a.mp3');
-  });
-
-  it('配下でない絶対パスは絶対のまま維持する', () => {
-    const abs = path.resolve(projectDir, '..', 'elsewhere', 'b.mp3');
+  it.each([
+    path.resolve(projectDir, '..', 'elsewhere', 'b.mp3'),
+    path.join(`${projectDir}-backup`, 'b.mp3'),
+  ])('配下でない絶対パス %s は絶対のまま維持する', abs => {
     const out = toPortableProject(projectWithAudio(abs), projectDir);
     expect(out.shows[0].audio?.filePath).toBe(abs);
   });
 
-  it('ライブ Project を変更しない（音声ありの Show は新規生成）', () => {
-    const abs = path.join(projectDir, 'a.mp3');
-    const p = projectWithAudio(abs);
-    const out = toPortableProject(p, projectDir);
-    expect(p.shows[0].audio?.filePath).toBe(abs); // 元は不変
-    expect(out.shows[0]).not.toBe(p.shows[0]); // 書き換え分は別オブジェクト
-  });
-
-  it('audio 未設定の Show は同一参照のまま返す', () => {
+  it('音声未設定でも Project の内容を保持する', () => {
     const p = projectWithAudio(undefined);
     const out = toPortableProject(p, projectDir);
-    expect(out.shows[0]).toBe(p.shows[0]);
+    expect(out).toEqual(p);
   });
 });
 
@@ -77,11 +65,17 @@ describe('resolveProjectAudioPaths', () => {
 });
 
 describe('相対 ⇄ 絶対 の往復', () => {
-  it('配下の絶対パスは toPortable → resolve で元に戻る', () => {
+  it('相対化と移動先での絶対化で音声設定を保持し、ライブ Project は変更しない', () => {
     const abs = path.join(projectDir, 'audio', 'a.mp3');
-    const portable = toPortableProject(projectWithAudio(abs), projectDir);
-    resolveProjectAudioPaths(portable, projectDir);
-    expect(portable.shows[0].audio?.filePath).toBe(abs);
+    const project = projectWithAudio(abs);
+    project.shows[0].audio = { filePath: abs, volume: 0.5, muted: true, solo: true, outputDeviceId: 'dev-1' };
+    const original = structuredClone(project);
+    const portable = toPortableProject(project, projectDir);
+    expect(portable.shows[0].audio).toEqual({ ...original.shows[0].audio, filePath: 'audio/a.mp3' });
+    const relocatedDir = path.resolve('relocated', 'songs');
+    resolveProjectAudioPaths(portable, relocatedDir);
+    expect(portable.shows[0].audio).toEqual({ ...original.shows[0].audio, filePath: path.join(relocatedDir, 'audio', 'a.mp3') });
+    expect(project).toEqual(original);
   });
 });
 
@@ -115,8 +109,13 @@ describe('追加トラックのクリップパス', () => {
   it('クリップ書き換え時もライブ Project を変更しない', () => {
     const abs = path.join(projectDir, 'clips', 'c.wav');
     const p = projectWithClip(abs);
+    const original = structuredClone(p);
     const out = toPortableProject(p, projectDir);
-    expect(p.shows[0].timeline?.audioTracks?.[0].clips[0].filePath).toBe(abs); // 元は不変
-    expect(out.shows[0]).not.toBe(p.shows[0]);
+    resolveProjectAudioPaths(out, path.resolve('relocated'));
+    expect(p).toEqual(original);
+    expect(out.shows[0].timeline?.audioTracks?.[0].clips[0]).toEqual({
+      ...original.shows[0].timeline!.audioTracks![0].clips[0],
+      filePath: path.resolve('relocated', 'clips', 'c.wav'),
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Engine } from './Engine';
-import { AUDIO_TRACK_COUNT, createDefaultProject, type Project } from '../shared/types';
+import { AUDIO_TRACK_COUNT, createDefaultProject, type Project, type SequenceEntry } from '../shared/types';
 
 function projectWithShow(): Project {
   const p = createDefaultProject();
@@ -131,5 +131,70 @@ describe('出力デバイス（outputDeviceId）', () => {
     expect(engine.getProject().shows[0].audio!.outputDeviceId).toBe('dev-B');
     engine.setMainAudioProps('show1', { outputDeviceId: null });
     expect(engine.getProject().shows[0].audio!.outputDeviceId).toBeUndefined();
+  });
+});
+
+describe('Show audio file editing', () => {
+  function projectWithSequence(sequence: SequenceEntry[]): Project {
+    const p = createDefaultProject();
+    p.shows = [{ id: 'show1', name: 'Show 1', sequence }];
+    return p;
+  }
+
+  function makeEngine() {
+    const clock = { now: 0 };
+    const engine = new Engine({ send: () => {}, nowFn: () => clock.now });
+    return { engine, clock };
+  }
+
+  it('setShowAudio / clearShowAudio set and remove the audio path', () => {
+    const { engine } = makeEngine();
+    engine.loadProject(projectWithSequence([]));
+
+    engine.setShowAudio('show1', '/abs/path/song.mp3');
+    expect(engine.getProject().shows[0].audio?.filePath).toBe('/abs/path/song.mp3');
+
+    engine.clearShowAudio('show1');
+    expect(engine.getProject().shows[0].audio).toBeUndefined();
+  });
+
+  it('setShowAudio keeps mixer props and is undoable; SHOW モードでも再リンクできる', () => {
+    const { engine } = makeEngine();
+    const p = projectWithSequence([]);
+    p.shows[0].audio = { filePath: '/old/song.mp3', volume: 0.5, muted: true, solo: false };
+    engine.loadProject(p);
+    engine.setMode('show'); // 本番中の欠損再リンクを想定（editable ゲートなし）
+
+    engine.setShowAudio('show1', '/new/song.mp3');
+    expect(engine.getProject().shows[0].audio).toMatchObject({
+      filePath: '/new/song.mp3',
+      volume: 0.5,
+      muted: true,
+    });
+
+    engine.setMode('edit');
+    engine.undo();
+    expect(engine.getProject().shows[0].audio?.filePath).toBe('/old/song.mp3');
+  });
+
+  it('clearShowAudio は SHOW モードでは無効・EDIT では Undo で復元できる', () => {
+    const { engine } = makeEngine();
+    const p = projectWithSequence([]);
+    p.shows[0].audio = { filePath: '/abs/song.mp3', volume: 0.8 };
+    engine.loadProject(p);
+
+    engine.setMode('show');
+    engine.clearShowAudio('show1'); // ブロックされる
+    expect(engine.getProject().shows[0].audio?.filePath).toBe('/abs/song.mp3');
+
+    engine.setMode('edit');
+    engine.clearShowAudio('show1');
+    expect(engine.getProject().shows[0].audio).toBeUndefined();
+
+    engine.undo();
+    expect(engine.getProject().shows[0].audio).toMatchObject({
+      filePath: '/abs/song.mp3',
+      volume: 0.8,
+    });
   });
 });

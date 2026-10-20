@@ -4,19 +4,14 @@ import { UNIVERSE_SIZE } from '../shared/types';
 
 describe('writeDmxFrame', () => {
   it('prefixes the null start code and keeps all 512 channels', () => {
-    const frame = writeDmxFrame(new Array(UNIVERSE_SIZE).fill(7), allocDmxFrame());
-    expect(frame).toHaveLength(1 + UNIVERSE_SIZE);
-    expect(frame[0]).toBe(0x00);
-    expect(frame[1]).toBe(7);
-    expect(frame[UNIVERSE_SIZE]).toBe(7);
-  });
-
-  it('maps channel n to byte n+1 (start code shifts everything by one)', () => {
-    const channels = new Array(UNIVERSE_SIZE).fill(0);
+    const channels = new Array(UNIVERSE_SIZE).fill(7);
     channels[0] = 11;
     channels[511] = 22;
     const frame = writeDmxFrame(channels, allocDmxFrame());
+    expect(frame).toHaveLength(1 + UNIVERSE_SIZE);
+    expect(frame[0]).toBe(0x00);
     expect(frame[1]).toBe(11);
+    expect(frame[2]).toBe(7);
     expect(frame[512]).toBe(22);
   });
 
@@ -50,17 +45,13 @@ describe('writeDmxFrame', () => {
   });
 });
 
-/** payload の XOR に type / len を混ぜた、仕様どおりのチェックサム。 */
-const cksumOf = (packet: Buffer) =>
-  packet.subarray(2, packet.length - 1).reduce((a, b) => a ^ b, 0);
-
 describe('encodeLcsPacket', () => {
   it('SOF + type + len(LE) + payload + cksum の枠に入れる', () => {
     const packet = encodeLcsPacket(0x01, Uint8Array.from([0x10, 0x20, 0x30]));
     expect(packet).toHaveLength(6 + 3);
     expect([...packet.subarray(0, 5)]).toEqual([0xa5, 0x5a, 0x01, 0x03, 0x00]);
     expect([...packet.subarray(5, 8)]).toEqual([0x10, 0x20, 0x30]);
-    expect(packet[8]).toBe(cksumOf(packet));
+    expect(packet[8]).toBe(0x02); // 固定電文の既知チェックサム
   });
 
   it('長さをリトルエンディアンで書く（512ch なら 00 02）', () => {

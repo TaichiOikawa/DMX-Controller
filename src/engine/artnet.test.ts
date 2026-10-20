@@ -35,19 +35,15 @@ describe('portAddress', () => {
 describe('encodeArtDmx', () => {
   const addr = { universe: 0, net: 0, subnet: 0 };
 
-  it('produces a header + 512 data bytes', () => {
-    const channels = new Array(UNIVERSE_SIZE).fill(0);
-    const pkt = encodeArtDmx(channels, 1, addr);
-    expect(pkt.length).toBe(18 + 512);
-  });
-
   it('writes the Art-Net id, opcode, protocol version and length', () => {
     const pkt = encodeArtDmx(new Array(UNIVERSE_SIZE).fill(0), 7, addr);
+    expect(pkt.length).toBe(18 + 512);
     expect(pkt.toString('latin1', 0, 8)).toBe('Art-Net\0');
     expect(pkt.readUInt16LE(8)).toBe(0x5000); // OpOutput, little-endian
     expect(pkt.readUInt8(10)).toBe(0); // ProtVerHi
     expect(pkt.readUInt8(11)).toBe(14); // ProtVerLo
     expect(pkt.readUInt8(12)).toBe(7); // sequence
+    expect(pkt.readUInt8(13)).toBe(0); // Physical
     expect(pkt.readUInt16BE(16)).toBe(512); // length, big-endian
   });
 
@@ -70,5 +66,14 @@ describe('encodeArtDmx', () => {
     });
     expect(pkt.readUInt8(14)).toBe((3 << 4) | 1); // SubUni
     expect(pkt.readUInt8(15)).toBe(2); // Net
+  });
+
+  it('zero-fills missing channels and sanitizes invalid data without changing the input', () => {
+    const channels = [127.9, -1, NaN, Infinity, -Infinity, 300];
+    const original = [...channels];
+    const pkt = encodeArtDmx(channels, 1, addr);
+    expect([...pkt.subarray(18, 24)]).toEqual([127, 0, 0, 0, 0, 255]);
+    expect(pkt.subarray(24).every(value => value === 0)).toBe(true);
+    expect(channels).toEqual(original);
   });
 });

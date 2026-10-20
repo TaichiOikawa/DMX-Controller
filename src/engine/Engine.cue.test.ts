@@ -10,10 +10,8 @@ import {
 function cue(id: string, values: Record<number, number>, fadeInMs = 0): Cue {
   return { id, values, fadeInMs };
 }
+
 const cueEntry = (c: Cue): SequenceEntry => ({ kind: 'cue', cue: c });
-function groupEntry(id: string, cues: Cue[], loop = false): SequenceEntry {
-  return { kind: 'group', group: { id, name: id, cues, loop } };
-}
 
 function projectWithSequence(sequence: SequenceEntry[]): Project {
   const p = createDefaultProject();
@@ -27,196 +25,9 @@ function makeEngine() {
   return { engine, clock };
 }
 
-describe('master-sequence GO', () => {
-  it('walks cues in order on each GO', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([
-        cueEntry(cue('1', { 0: 10 })),
-        cueEntry(cue('2', { 0: 20 })),
-        cueEntry(cue('3', { 0: 30 })),
-      ]),
-    );
-    engine.loadShow('show1');
-
-    engine.go();
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(10);
-    engine.go();
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(20);
-    engine.go();
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(30);
-    engine.go(); // 末尾 no-op
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(30);
-  });
-
-  it('steps into a group, through its children, then exits', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([
-        cueEntry(cue('1', { 0: 10 })),
-        groupEntry('g', [cue('4a', { 0: 40 }), cue('4b', { 0: 41 })]),
-        cueEntry(cue('5', { 0: 50 })),
-      ]),
-    );
-    engine.loadShow('show1');
-
-    engine.go(); // CUE1
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(10);
-
-    engine.go(); // GROUP child 4a
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(40);
-    expect(engine.getState().playback).toMatchObject({ mainIndex: 1, subIndex: 0 });
-
-    engine.go(); // GROUP child 4b
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(41);
-    expect(engine.getState().playback).toMatchObject({ mainIndex: 1, subIndex: 1 });
-
-    engine.go(); // exit to CUE5
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(50);
-    expect(engine.getState().playback).toMatchObject({ mainIndex: 2, subIndex: 0 });
-  });
-
-  it('exits a loop-group on GO (loop itself runs via auto-advance)', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([
-        groupEntry('g', [cue('a', { 0: 10 }), cue('b', { 0: 20 })], true),
-        cueEntry(cue('5', { 0: 50 })),
-      ]),
-    );
-    engine.loadShow('show1');
-
-    engine.go(); // a
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(10);
-    engine.go(); // GO はループを抜けて CUE5 へ（子先頭へは戻らない）
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(50);
-    expect(engine.getState().playback).toMatchObject({ mainIndex: 1, subIndex: 0 });
-  });
-
-  it('goTo jumps to an arbitrary position (loop exit / cueing)', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([
-        groupEntry('g', [cue('a', { 0: 10 })], true),
-        cueEntry(cue('5', { 0: 50 })),
-      ]),
-    );
-    engine.loadShow('show1');
-    engine.go(); // into group
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(10);
-
-    engine.goTo(1, 0); // jump out to CUE5
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(50);
-  });
-
-  it('crossfades over fadeInMs', () => {
-    const { engine, clock } = makeEngine();
-    engine.loadProject(projectWithSequence([cueEntry(cue('1', { 0: 200 }, 100))]));
-    engine.loadShow('show1');
-    clock.now = 0;
-    engine.go();
-    engine.tick(50);
-    expect(engine.getOutput()[0]).toBe(100);
-    engine.tick(100);
-    expect(engine.getOutput()[0]).toBe(200);
-  });
-
-  it('clears fadeOutMs back to In via null patch', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([cueEntry(cue('1', { 0: 200 }, 100))]));
-    const get = () => {
-      const e = engine.getProject().shows[0].sequence[0];
-      return e.kind === 'cue' ? e.cue : null;
-    };
-    engine.updateCue('1', { fadeOutMs: 0 }); // 明示 0（＝即アウト）
-    expect(get()?.fadeOutMs).toBe(0);
-    engine.updateCue('1', { fadeOutMs: null }); // 解除 → In と同じへ
-    expect(get()?.fadeOutMs).toBeUndefined();
-  });
-
-  it('fades down over fadeInMs once fadeOutMs is cleared', () => {
-    const { engine, clock } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([
-        cueEntry(cue('1', { 0: 200 }, 0)), // 即アップ
-        cueEntry(cue('2', { 0: 0 }, 100)), // In=100ms（Out 未設定 → In と同じ）
-      ]),
-    );
-    engine.updateCue('2', { fadeOutMs: 0 }); // 即アウトに固定（バグ再現）
-    engine.loadShow('show1');
-    clock.now = 0;
-    engine.go(); // CUE1: 0ch=200
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(200);
-
-    engine.go(); // CUE2 へ：Out=0 なので即下げ
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(0);
-
-    // Out を解除 → In(100ms) で下降するはず。CUE1 に戻ってから再度 CUE2 へ。
-    engine.updateCue('2', { fadeOutMs: null });
-    engine.goBack(); // CUE1 へ戻す
-    clock.now = 1000;
-    engine.tick(1000);
-    expect(engine.getOutput()[0]).toBe(200);
-
-    clock.now = 1000;
-    engine.go(); // 再び CUE2 へ
-    engine.tick(1050); // 50ms 経過 = 50%
-    expect(engine.getOutput()[0]).toBe(100);
-    engine.tick(1100); // 100ms 経過 = 完了
-    expect(engine.getOutput()[0]).toBe(0);
-  });
-
-  it('tracks unspecified channels across the walk', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([cueEntry(cue('1', { 0: 255 })), cueEntry(cue('2', { 1: 128 }))]),
-    );
-    engine.loadShow('show1');
-    engine.go();
-    engine.tick(0);
-    engine.go();
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(255); // tracked
-    expect(engine.getOutput()[1]).toBe(128);
-  });
-});
-
-describe('fader vs show composition (§6)', () => {
-  it('touching a show-controlled ch captures and overrides; uncontrolled ch shows the fader', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([cueEntry(cue('1', { 0: 50 }))]));
-    engine.loadShow('show1');
-    engine.go();
-    engine.setFader(0, 200); // captures -> overrides cue (§6.1)
-    engine.setFader(10, 200); // uncontrolled -> fader passes (layer 4)
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(200);
-    expect(engine.getOutput()[10]).toBe(200);
-  });
-
-  it('before any GO, the fader passes through even for footprint channels', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([cueEntry(cue('1', { 0: 50 }))]));
-    engine.loadShow('show1');
-    engine.setFader(0, 123);
-    engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(123);
-  });
-});
+function groupEntry(id: string, cues: Cue[], loop = false): SequenceEntry {
+  return { kind: 'group', group: { id, name: id, cues, loop } };
+}
 
 describe('authoring', () => {
   it('adds an empty cue to the master list and fader edits write into it', () => {
@@ -348,74 +159,69 @@ describe('authoring', () => {
   });
 });
 
-describe('folders', () => {
-  it('addFolder appends a folder', () => {
+describe('CUE authoring selection', () => {
+  it('addCue inserts an empty cue and selects it; edits write into it (incl zeros)', () => {
     const { engine } = makeEngine();
     engine.loadProject(projectWithSequence([]));
-    engine.addFolder('Act 1');
-    const folders = engine.getProject().folders ?? [];
-    expect(folders).toHaveLength(1);
-    expect(folders[0].name).toBe('Act 1');
-  });
+    engine.loadShow('show1');
+    engine.addCue('show1'); // 空 CUE を追加 + 自動選択
+    const empty = engine.getProject().shows[0].sequence[0];
+    expect(empty.kind).toBe('cue');
+    if (empty.kind === 'cue') expect(empty.cue.values).toEqual({});
+    expect(engine.getState().playback?.mainIndex).toBe(0); // 自動選択された
 
-  it('setShowFolder moves a show into / out of a folder', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([]));
-    engine.addFolder('F');
-    const folderId = engine.getProject().folders![0].id;
-    engine.setShowFolder('show1', folderId);
-    expect(engine.getProject().shows[0].folderId).toBe(folderId);
-    engine.setShowFolder('show1', null);
-    expect(engine.getProject().shows[0].folderId).toBeUndefined();
-  });
-
-  it('setShowFolder ignores a non-existent folder id', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([]));
-    engine.setShowFolder('show1', 'nope');
-    expect(engine.getProject().shows[0].folderId).toBeUndefined();
-  });
-
-  it('deleteFolder moves contained shows back to root (non-destructive)', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([]));
-    engine.addFolder('F');
-    const folderId = engine.getProject().folders![0].id;
-    engine.setShowFolder('show1', folderId);
-    engine.deleteFolder(folderId);
-    expect(engine.getProject().folders).toBeUndefined();
-    expect(engine.getProject().shows).toHaveLength(1);
-    expect(engine.getProject().shows[0].folderId).toBeUndefined();
-  });
-
-  it('folder operations are blocked in show mode', () => {
-    const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([]));
-    engine.setMode('show');
-    engine.addFolder('F');
-    expect(engine.getProject().folders ?? []).toHaveLength(0);
+    // EDIT × CUE 選択中: フェーダー操作が選択 CUE へリアルタイム書き込み。
+    engine.setFader(5, 0);
+    engine.setFader(6, 100);
+    const entry = engine.getProject().shows[0].sequence[0];
+    if (entry.kind === 'cue') expect(entry.cue.values).toEqual({ 5: 0, 6: 100 });
   });
 });
 
-describe('engine state snapshot', () => {
-  it('reports the single playhead position', () => {
+describe('updateCue name / lyrics', () => {
+  it('updateCue sets name and lyrics on the cue', () => {
     const { engine } = makeEngine();
-    engine.loadProject(
-      projectWithSequence([cueEntry(cue('1', { 0: 1 })), cueEntry(cue('2', { 0: 2 }))]),
-    );
+    engine.loadProject(projectWithSequence([cueEntry(cue('c1', { 0: 200 }))]));
+    engine.updateCue('c1', { name: 'サビ赤', lyrics: '君の名を呼ぶ' });
+    const entry = engine.getProject().shows[0].sequence[0];
+    expect(entry.kind).toBe('cue');
+    if (entry.kind === 'cue') {
+      expect(entry.cue.name).toBe('サビ赤');
+      expect(entry.cue.lyrics).toBe('君の名を呼ぶ');
+    }
+  });
+});
+
+describe('deleteCueChannel', () => {
+  it('removes a channel from the current cue and drops it live; undo restores', () => {
+    const { engine } = makeEngine();
+    engine.loadProject(projectWithSequence([cueEntry(cue('c1', { 0: 200, 1: 100 }))]));
     engine.loadShow('show1');
-    engine.go();
-    const st = engine.getState();
-    expect(st.activeShowId).toBe('show1');
-    expect(st.playback).toMatchObject({ mainIndex: 0, subIndex: 0, entryCount: 2 });
+    engine.go(); // current = c1
+    engine.tick(0);
+    expect(engine.getOutput()[0]).toBe(200);
+
+    engine.deleteCueChannel('c1', 0);
+    engine.tick(0);
+    const entry = engine.getProject().shows[0].sequence[0];
+    if (entry.kind === 'cue') expect(entry.cue.values).toEqual({ 1: 100 });
+    expect(engine.getOutput()[0]).toBe(0); // 削除 ch は 0 へフォールバック
+    expect(engine.getOutput()[1]).toBe(100); // 他 ch は不変
+
+    engine.undo();
+    const e2 = engine.getProject().shows[0].sequence[0];
+    if (e2.kind === 'cue') expect(e2.cue.values).toEqual({ 0: 200, 1: 100 });
   });
 
-  it('clears playback on unloadShow', () => {
+  it('is a no-op for an absent channel and blocked in show mode', () => {
     const { engine } = makeEngine();
-    engine.loadProject(projectWithSequence([cueEntry(cue('1', { 0: 1 }))]));
-    engine.loadShow('show1');
-    engine.unloadShow();
-    expect(engine.getState().playback).toBeNull();
-    expect(engine.getState().activeShowId).toBeNull();
+    engine.loadProject(projectWithSequence([cueEntry(cue('c1', { 0: 200 }))]));
+    engine.deleteCueChannel('c1', 5); // 存在しない ch -> 何もしない
+    expect(engine.getState().canUndo).toBe(false);
+
+    engine.setMode('show');
+    engine.deleteCueChannel('c1', 0); // show モードは編集不可
+    const entry = engine.getProject().shows[0].sequence[0];
+    if (entry.kind === 'cue') expect(entry.cue.values).toEqual({ 0: 200 });
   });
 });

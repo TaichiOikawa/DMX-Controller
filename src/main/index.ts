@@ -3,14 +3,14 @@
  * BrowserWindow のライフサイクル管理と EngineHost の起動を担う。
  */
 
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { EngineHost } from './engineHost';
-import { buildAppMenu, defaultMenuState, type MenuState } from './menu';
-import { projectPathFromArgv } from './openFileArgs';
-import { Cmd, Evt } from '../shared/ipc';
-import { flushPendingUpdatePrompt, initAutoUpdater } from './updater';
+import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Cmd, Evt } from "../shared/ipc";
+import { EngineHost } from "./engineHost";
+import { buildAppMenu, defaultMenuState, type MenuState } from "./menu";
+import { projectPathFromArgv } from "./openFileArgs";
+import { flushPendingUpdatePrompt, initAutoUpdater } from "./updater";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,12 +82,12 @@ async function confirmSaveBeforeExit(): Promise<boolean> {
   confirmInFlight = true;
   try {
     const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'warning',
-      buttons: ['保存して終了', '保存せず終了', 'キャンセル'],
+      type: "warning",
+      buttons: ["保存して終了", "保存せず終了", "キャンセル"],
       defaultId: 0,
       cancelId: 2,
-      message: '未保存の変更があります',
-      detail: '変更を保存してから終了しますか？',
+      message: "未保存の変更があります",
+      detail: "変更を保存してから終了しますか？",
     });
     if (response === 2) return false; // キャンセル: そのまま開いておく
     if (response === 0) {
@@ -119,11 +119,11 @@ function createWindow(): void {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#0a0a0a',
-    title: 'DMX Console',
+    backgroundColor: "#0a0a0a",
+    title: "DMX Controller",
     webPreferences: {
       // preload は CJS(.cjs) で出力する（vite.config.ts 参照）。
-      preload: path.join(__dirname, 'preload.cjs'),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -131,21 +131,21 @@ function createWindow(): void {
 
   if (VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(VITE_DEV_SERVER_URL);
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    mainWindow.webContents.openDevTools({ mode: "detach" });
   } else {
     // build 時、renderer は dist/index.html に出力される。
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
   }
 
   host?.attach(mainWindow.webContents);
 
-  mainWindow.on('close', (e) => {
+  mainWindow.on("close", (e) => {
     if (allowClose || !host?.isDirty()) return;
     e.preventDefault();
     void confirmCloseWhenDirty();
   });
 
-  mainWindow.on('closed', () => {
+  mainWindow.on("closed", () => {
     // メインを閉じたら付随するサブウィンドウも閉じる。
     pickerWindow?.close();
     monitorWindow?.close();
@@ -166,13 +166,13 @@ function openColorPickerWindow(): void {
     height: 460,
     minWidth: 260,
     minHeight: 200,
-    backgroundColor: '#0a0a0a',
-    title: 'RGB Picker',
+    backgroundColor: "#0a0a0a",
+    title: "RGB Picker",
     autoHideMenuBar: true,
     // メインの子ウィンドウにして常にメインより前面に出す（modal ではないのでメイン側も操作可）。
     parent: mainWindow ?? undefined,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -183,12 +183,14 @@ function openColorPickerWindow(): void {
   if (VITE_DEV_SERVER_URL) {
     pickerWindow.loadURL(`${VITE_DEV_SERVER_URL}#picker`);
   } else {
-    pickerWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: 'picker' });
+    pickerWindow.loadFile(path.join(__dirname, "../dist/index.html"), {
+      hash: "picker",
+    });
   }
 
   const wc = pickerWindow.webContents;
-  wc.on('did-finish-load', () => host?.addClient(wc));
-  pickerWindow.on('closed', () => {
+  wc.on("did-finish-load", () => host?.addClient(wc));
+  pickerWindow.on("closed", () => {
     host?.removeClient(wc);
     pickerWindow = null;
   });
@@ -207,13 +209,13 @@ function openMonitorWindow(): void {
     height: 460,
     minWidth: 120,
     minHeight: 240,
-    backgroundColor: '#0a0a0a',
-    title: '音量モニター',
+    backgroundColor: "#0a0a0a",
+    title: "音量モニター",
     autoHideMenuBar: true,
     // メインの子ウィンドウにして常にメインより前面に出す（modal ではないのでメイン側も操作可）。
     parent: mainWindow ?? undefined,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -223,12 +225,14 @@ function openMonitorWindow(): void {
   if (VITE_DEV_SERVER_URL) {
     monitorWindow.loadURL(`${VITE_DEV_SERVER_URL}#monitor`);
   } else {
-    monitorWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: 'monitor' });
+    monitorWindow.loadFile(path.join(__dirname, "../dist/index.html"), {
+      hash: "monitor",
+    });
   }
 
   const wc = monitorWindow.webContents;
-  wc.on('did-finish-load', () => host?.addClient(wc));
-  monitorWindow.on('closed', () => {
+  wc.on("did-finish-load", () => host?.addClient(wc));
+  monitorWindow.on("closed", () => {
     host?.removeClient(wc);
     monitorWindow = null;
   });
@@ -243,13 +247,13 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
 // 2 個目以降の起動から引数を受け取る（Windows / Linux のダブルクリック経路）。
-app.on('second-instance', (_e, argv, workingDirectory) => {
+app.on("second-instance", (_e, argv, workingDirectory) => {
   queueOpenFile(projectPathFromArgv(argv, workingDirectory, app.isPackaged));
   showMainWindow();
 });
 
 // macOS はコマンドライン引数ではなく open-file イベントでファイルが渡る（ready 前にも発火しうる）。
-app.on('open-file', (e, filePath) => {
+app.on("open-file", (e, filePath) => {
   e.preventDefault();
   queueOpenFile(filePath);
   showMainWindow();
@@ -263,14 +267,16 @@ app.whenReady().then(() => {
   // 信頼済みの自前アプリなので media 系はプロンプトなしで許可する（マイクは名前解放のため一瞬使うのみ）。
   // speaker-selection は出力デバイス選択（AudioContext.setSinkId）に必要。
   const allowMedia = (permission: string): boolean =>
-    permission === 'media' ||
-    permission === 'audioCapture' ||
-    permission === 'mediaKeySystem' ||
-    permission === 'speaker-selection';
+    permission === "media" ||
+    permission === "audioCapture" ||
+    permission === "mediaKeySystem" ||
+    permission === "speaker-selection";
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) =>
     cb(allowMedia(permission)),
   );
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowMedia(permission));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+    allowMedia(permission),
+  );
   // このハンドラが扱うのは WebHID / Web Serial / WebUSB で、renderer からは一切使わないため拒否する
   // （シリアルは main プロセスの serialport が扱う。音声出力の選択は上の media / speaker-selection で足りる）。
   session.defaultSession.setDevicePermissionHandler(() => false);
@@ -299,7 +305,7 @@ app.whenReady().then(() => {
     };
     refreshMenu();
     // SHOW モード中は更新ダイアログを保留している。抜けたらここで提示する。
-    if (menuState.mode !== 'show') flushPendingUpdatePrompt();
+    if (menuState.mode !== "show") flushPendingUpdatePrompt();
   });
   // renderer の UI 状態（タブ/パネル開閉）の変化でメニューを再構築。
   host.setUiStateListener((ui) => {
@@ -337,7 +343,9 @@ app.whenReady().then(() => {
 
   // 関連付け（.dmxproj のダブルクリック）で起動した場合の引数を拾う。
   // 実際の読み込みは renderer がマウント後に取りに来る。
-  queueOpenFile(projectPathFromArgv(process.argv, process.cwd(), app.isPackaged));
+  queueOpenFile(
+    projectPathFromArgv(process.argv, process.cwd(), app.isPackaged),
+  );
 
   createWindow();
   refreshMenu();
@@ -346,24 +354,24 @@ app.whenReady().then(() => {
   initAutoUpdater({
     getWindow: () => mainWindow,
     // 公演中（SHOW モード）は割り込まない。EDIT に戻った時点で提示する。
-    canPrompt: () => menuState.mode !== 'show',
+    canPrompt: () => menuState.mode !== "show",
     prepareQuit: confirmSaveBeforeExit,
   });
 
-  app.on('activate', () => {
+  app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
-app.on('window-all-closed', () => {
+app.on("window-all-closed", () => {
   // 停止処理は will-quit（quit 確定後）に一元化する。
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== "darwin") app.quit();
 });
 
 // quit（メニュー「終了」/ Cmd+Q）でも未保存確認を通す。
 // before-quit はウィンドウの close（キャンセル可能）より先に発火するため、
 // ここで停止処理をすると quit キャンセル時にエンジンが止まったままになる。
-app.on('before-quit', (e) => {
+app.on("before-quit", (e) => {
   if (allowClose || !host?.isDirty() || !mainWindow) return;
   e.preventDefault();
   void confirmCloseWhenDirty(true);
@@ -372,7 +380,7 @@ app.on('before-quit', (e) => {
 // quit が確定した（もうキャンセルされない）時点で停止する。
 // シリアルポートの close 等の完了を待ってから終了する（ハング防止に上限 2 秒）。
 let quitCleanupDone = false;
-app.on('will-quit', (e) => {
+app.on("will-quit", (e) => {
   if (quitCleanupDone || !host) return;
   e.preventDefault();
   quitCleanupDone = true;

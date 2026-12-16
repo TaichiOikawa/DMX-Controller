@@ -17,6 +17,7 @@ import { Engine } from '../engine/Engine';
 import {
   Cmd,
   Evt,
+  type FaderChange,
   type ActionPatch,
   type AddCueOptions,
   type AudioLevels,
@@ -168,7 +169,7 @@ export class EngineHost {
     this.lastSavedJson = serializeProject(this.engine.getProject());
 
     // リモート（スマホ等）からのコマンドは主ウィンドウ renderer のみへ渡す
-    // （既存の GO / セットリスト / トランスポート ロジックをそのまま再利用させる）。
+    // （既存の GO / トランスポート ロジックをそのまま再利用させる）。
     this.remoteServer.setCommandForwarder((cmd) => {
       if (this.mainWebContents && !this.mainWebContents.isDestroyed()) {
         this.mainWebContents.send(Evt.remoteCommand, cmd);
@@ -226,6 +227,11 @@ export class EngineHost {
       if (wc.isDestroyed()) this.clients.delete(wc);
       else wc.send(channel, payload);
     }
+  }
+
+  private sendFaderChanges(changes: FaderChange[]): void {
+    const main = this.mainWebContents;
+    if (changes.length > 0 && main && !main.isDestroyed()) main.send(Evt.fadersChanged, changes);
   }
 
   /**
@@ -347,7 +353,13 @@ export class EngineHost {
   /** ipcMain ハンドラを登録する。 */
   registerIpc(): void {
     // --- フェーダー / 設定 ---
-    ipcMain.on(Cmd.setFader, (_e, p: SetFaderPayload) => this.engine.setFader(p.ch, p.value));
+    ipcMain.on(Cmd.setFader, (e, p: SetFaderPayload) => {
+      const change = this.engine.setFader(p.ch, p.value);
+      if (change) {
+        const requestId = this.mainWebContents === e.sender ? p.requestId : undefined;
+        this.sendFaderChanges([{ ...change, requestId }]);
+      }
+    });
     // 出力設定は Project ではなくアプリ設定へ保存する（マシン・現場に紐づくため）。
     ipcMain.on(Cmd.updateArtnetSettings, (_e, s: ArtnetSettings) => {
       this.engine.updateArtnetSettings(s);
@@ -405,22 +417,6 @@ export class EngineHost {
     ipcMain.on(Cmd.setShowFolder, (_e, showId: string, folderId: string | null) =>
       this.engine.setShowFolder(showId, folderId),
     );
-    ipcMain.on(Cmd.createSetlist, (_e, name?: string) => this.engine.createSetlist(name));
-    ipcMain.on(Cmd.renameSetlist, (_e, setlistId: string, name: string) =>
-      this.engine.renameSetlist(setlistId, name),
-    );
-    ipcMain.on(Cmd.deleteSetlist, (_e, setlistId: string) =>
-      this.engine.deleteSetlist(setlistId),
-    );
-    ipcMain.on(Cmd.addToSetlist, (_e, setlistId: string, showId: string) =>
-      this.engine.addToSetlist(setlistId, showId),
-    );
-    ipcMain.on(Cmd.removeFromSetlist, (_e, setlistId: string, entryId: string) =>
-      this.engine.removeFromSetlist(setlistId, entryId),
-    );
-    ipcMain.on(Cmd.moveSetlistEntry, (_e, setlistId: string, entryId: string, toIndex: number) =>
-      this.engine.moveSetlistEntry(setlistId, entryId, toIndex),
-    );
     ipcMain.on(Cmd.addCue, (_e, showId: string, opts?: AddCueOptions) =>
       this.engine.addCue(showId, opts),
     );
@@ -456,9 +452,9 @@ export class EngineHost {
     );
 
     // --- キャプチャ / リリース ---
-    ipcMain.on(Cmd.releaseCapture, (_e, channels?: number[]) =>
-      this.engine.releaseCapture(channels),
-    );
+    ipcMain.on(Cmd.releaseCapture, (_e, channels?: number[]) => {
+      this.sendFaderChanges(this.engine.releaseCapture(channels));
+    });
 
     // --- Action ---
     ipcMain.on(Cmd.actionDown, (_e, id: string, fadeMs?: number) =>

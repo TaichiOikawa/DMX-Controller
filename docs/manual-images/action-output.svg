@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="232" viewBox="0 0 720 232" role="img" aria-labelledby="title description">
+  <title id="title">CUE の進行と Action による一時上書き</title>
+  <desc id="description">上段では CUE 1 から CUE 4 まで順に進む。CUE 1 の途中で Action を押すと CH 1 の出力は 180 になり、CUE 2 と CUE 3 に進んでも保持される。CUE 3 の途中で同じ Action を再度押すと、CUE 3 の値 120 に戻る。</desc>
+  <defs>
+    <marker id="cue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#475569"/>
+    </marker>
+    <marker id="action-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#0369a1"/>
+    </marker>
+  </defs>
+  <rect width="720" height="232" rx="12" fill="#fff"/>
+  <g fill="#f1f5f9" stroke="#94a3b8">
+    <rect x="20" y="45" width="124" height="60" rx="8"/>
+    <rect x="202" y="45" width="124" height="60" rx="8"/>
+    <rect x="384" y="45" width="124" height="60" rx="8"/>
+    <rect x="566" y="45" width="124" height="60" rx="8"/>
+  </g>
+  <g fill="none" stroke="#475569" stroke-width="2" marker-end="url(#cue-arrow)">
+    <path d="M144 75 H199"/>
+    <path d="M326 75 H381"/>
+    <path d="M508 75 H563"/>
+  </g>
+  <rect x="225" y="143" width="255" height="51" rx="8" fill="#e0f2fe" stroke="#38bdf8"/>
+  <g fill="none" stroke="#0369a1" stroke-width="2" marker-end="url(#action-arrow)">
+    <path d="M168 75 V168 H222"/>
+    <path d="M480 168 H533 V79"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle">
+    <g fill="#334155" font-size="14">
+      <text x="355" y="28">CUE の進行（各 CUE の CH 1 設定値）</text>
+      <text x="82" y="92">CH 1 = 80</text>
+      <text x="264" y="92">CH 1 = 100</text>
+      <text x="446" y="92">CH 1 = 120</text>
+      <text x="628" y="92">CH 1 = 150</text>
+    </g>
+    <g fill="#0f172a" font-size="17" font-weight="700">
+      <text x="82" y="69">CUE 1</text>
+      <text x="264" y="69">CUE 2</text>
+      <text x="446" y="69">CUE 3</text>
+      <text x="628" y="69">CUE 4</text>
+    </g>
+    <text x="352" y="164" fill="#075985" font-size="16" font-weight="700">Action「作業灯」で上書き</text>
+    <text x="352" y="184" fill="#075985" font-size="14">CH 1 の出力 = 180</text>
+    <text x="158" y="194" fill="#075985" font-size="13">Action を押す</text>
+    <text x="609" y="140" fill="#075985" font-size="13">同じ Action を再度押す</text>
+    <text x="609" y="160" fill="#075985" font-size="13">出力が 120 に戻る</text>
+  </g>
+</svg>

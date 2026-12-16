@@ -18,8 +18,6 @@ import {
   createFolder,
   createGroupEntry,
   createRgbFixture,
-  createSetlist,
-  createSetlistEntry,
   createShowRuntime,
   defaultArtnetSettings,
   defaultOpenDmxSettings,
@@ -38,9 +36,9 @@ import {
   type AudioTrack,
   AUDIO_TRACK_COUNT,
 } from '../shared/types';
-import { encodeArtDmx, nextSequence } from './artnet';
+import { clampDmx, encodeArtDmx, nextSequence } from './artnet';
 import { Clock } from './clock';
-import { contextFromRuntime, resolveFrame } from './mixer';
+import { contextFromRuntime, resolveChannel, resolveFrame } from './mixer';
 import {
   applyFade,
   clamp01,
@@ -60,6 +58,7 @@ import {
 import { pointsCrossed } from './timeline';
 import { deserializeProject, serializeProject } from '../shared/persistence';
 import type {
+  FaderChange,
   ActionPatch,
   AddCueOptions,
   CuePatch,
@@ -194,6 +193,7 @@ export class Engine {
   // ===== Project / 永続化 =====
 
   loadProject(project: Project): void {
+    this.activeAction = null;
     this.project = project;
     this.runtime.faderLive = project.faders.slice();
     // 出力設定（Art-Net / OpenDMX）はアプリ設定側の持ち物なので Project 読込では触らない。
@@ -255,6 +255,10 @@ export class Engine {
   /** 履歴から復元した Project を反映し、再生ランタイムを貼り直す。 */
   private restoreProject(json: string): void {
     this.project = deserializeProject(json);
+    const activeActionId = this.activeAction?.id;
+    if (activeActionId != null && !this.project.actions.some((a) => a.id === activeActionId)) {
+      this.activeAction = null;
+    }
     this.runtime.faderLive = this.project.faders.slice();
     // 出力設定は Project 外（アプリ設定）なので Undo / Redo の対象外。
     const showId = this.runtime.activeShowId;
@@ -309,28 +313,23 @@ export class Engine {
    * - Edit × CUE 未選択: ライブ直接出力のみ（保存しない・層4 faderLive）。
    * - Show モード: busking ライブ上書き（保存しない・層2）。
    */
-  setFader(ch: number, value: number): void {
-    if (ch < 0 || ch >= UNIVERSE_SIZE) return;
+  setFader(ch: number, value: number): FaderChange | undefined {
+    if (!Number.isInteger(ch) || ch < 0 || ch >= UNIVERSE_SIZE) return;
     const v = clamp255(value);
     this.runtime.faderLive[ch] = v;
 
+    const show = this.runtime.show;
     // EDIT × Action 選択中は Action の look（step0）へ書き込む（Show 有無に依らずグローバル編集）。
     if (this.runtime.mode === 'edit' && this.runtime.editingActionId) {
       this.editCurrentAction(ch, v);
-      return;
-    }
-
-    const show = this.runtime.show;
-    if (show === null) return; // 解放中: フェーダー直接出力
-
-    if (this.runtime.mode === 'edit') {
+    } else if (show && this.runtime.mode === 'edit') {
+      this.runtime.busking[ch] = false;
       // CUE 選択中なら選択 CUE へ取り込み（未制御 ch も含む）。未選択ならライブプレビューのみ。
       if (show.mainIndex >= 0) this.editCurrentCue(ch, v);
-      this.runtime.busking[ch] = false;
-      return;
+    } else if (show) {
+      this.runtime.busking[ch] = true;
     }
-    // Show モード: busking ライブ上書き
-    this.runtime.busking[ch] = true;
+    return { ch, value: v, busking: this.runtime.busking[ch] };
   }
 
   /**
@@ -373,14 +372,18 @@ export class Engine {
    * busking=false かつ faderLive=0 にする。
    * show 制御下 ch は層3(cue値)へ戻り、非制御 ch は 0 にクリアされる。
    */
-  releaseCapture(channels?: number[]): void {
+  releaseCapture(channels?: number[]): FaderChange[] {
+    if (channels === undefined) this.activeAction = null;
     const chs = channels ?? this.buskingChannels();
+    const changes: FaderChange[] = [];
     for (const ch of chs) {
-      if (ch < 0 || ch >= UNIVERSE_SIZE) continue;
+      if (!Number.isInteger(ch) || ch < 0 || ch >= UNIVERSE_SIZE) continue;
       this.runtime.busking[ch] = false;
       this.runtime.faderLive[ch] = 0;
+      changes.push({ ch, value: 0, busking: false, reset: true });
     }
     this.emitState();
+    return changes;
   }
 
   private buskingChannels(): number[] {
@@ -573,7 +576,6 @@ export class Engine {
     if (!this.activeShow || !this.runtime.show) return;
     const pos: Position = { main: mainIndex, sub: subIndex };
     if (!cueAt(this.activeShow.sequence, pos)) return; // 無効位置
-    this.runtime.editingActionId = null; // CUE 選択へ切替（フェーダーは CUE 側へ）
     this.playPosition(pos, this.nowFn());
     this.emitState();
   }
@@ -599,6 +601,7 @@ export class Engine {
     if (!rt || !show) return;
     const cue = cueAt(show.sequence, pos);
     if (!cue) return;
+    this.runtime.editingActionId = null;
     const target = computeTarget(currentTarget(rt), cue);
     startFade(rt, target, now, cue.fadeInMs, cue.delayMs ?? 0, cue.fadeOutMs ?? cue.fadeInMs);
     rt.mainIndex = pos.main;
@@ -748,12 +751,6 @@ export class Engine {
     this.pushUndo();
     if (this.runtime.activeShowId === showId) this.unloadShow();
     this.project.shows.splice(idx, 1);
-    // 削除 Show を参照するセットリストのエントリも掃除する（ダングリング防止）。
-    if (this.project.setlists) {
-      for (const sl of this.project.setlists) {
-        sl.entries = sl.entries.filter((e) => e.showId !== showId);
-      }
-    }
     this.notifyProject();
   }
 
@@ -808,77 +805,6 @@ export class Engine {
     this.pushUndo();
     if (next) show.folderId = next;
     else delete show.folderId;
-    this.notifyProject();
-  }
-
-  // ===== コマンド: セットリスト（Show を束ねる上位の再生リスト・複数可） =====
-
-  /** セットリストを作成する。 */
-  createSetlist(name?: string): void {
-    if (!this.editable) return;
-    this.pushUndo();
-    const setlist = createSetlist(
-      name?.trim() || `Setlist ${(this.project.setlists?.length ?? 0) + 1}`,
-    );
-    this.project.setlists = [...(this.project.setlists ?? []), setlist];
-    this.notifyProject();
-  }
-
-  /** セットリスト名を変更する。空文字は無視。 */
-  renameSetlist(setlistId: string, name: string): void {
-    if (!this.editable) return;
-    const setlist = this.project.setlists?.find((s) => s.id === setlistId);
-    if (!setlist) return;
-    const next = name.trim();
-    if (!next || next === setlist.name) return;
-    this.pushUndo();
-    setlist.name = next;
-    this.notifyProject();
-  }
-
-  /** セットリストを削除する。 */
-  deleteSetlist(setlistId: string): void {
-    if (!this.editable) return;
-    const setlists = this.project.setlists;
-    if (!setlists) return;
-    const idx = setlists.findIndex((s) => s.id === setlistId);
-    if (idx === -1) return;
-    this.pushUndo();
-    setlists.splice(idx, 1);
-    if (setlists.length === 0) delete this.project.setlists;
-    this.notifyProject();
-  }
-
-  /** Show 参照をセットリスト末尾に追加する。実在する Show のみ。 */
-  addToSetlist(setlistId: string, showId: string): void {
-    if (!this.editable) return;
-    const setlist = this.project.setlists?.find((s) => s.id === setlistId);
-    if (!setlist) return;
-    if (!this.project.shows.some((sh) => sh.id === showId)) return;
-    this.pushUndo();
-    setlist.entries.push(createSetlistEntry(showId));
-    this.notifyProject();
-  }
-
-  /** セットリストからエントリを削除する。 */
-  removeFromSetlist(setlistId: string, entryId: string): void {
-    if (!this.editable) return;
-    const setlist = this.project.setlists?.find((s) => s.id === setlistId);
-    if (!setlist) return;
-    const idx = setlist.entries.findIndex((e) => e.id === entryId);
-    if (idx === -1) return;
-    this.pushUndo();
-    setlist.entries.splice(idx, 1);
-    this.notifyProject();
-  }
-
-  /** セットリスト内のエントリを並び替える。 */
-  moveSetlistEntry(setlistId: string, entryId: string, toIndex: number): void {
-    if (!this.editable) return;
-    const setlist = this.project.setlists?.find((s) => s.id === setlistId);
-    if (!setlist) return;
-    this.pushUndo();
-    moveById(setlist.entries, (e) => e.id === entryId, toIndex);
     this.notifyProject();
   }
 
@@ -1069,28 +995,74 @@ export class Engine {
 
   // ===== コマンド: Action（§5.6） =====
 
-  /**
-   * Action 押下（発火）: look（step0）を programmer（フェーダー）へ取り込んで保持する。
-   * Show 読込中はその ch を busking として CUE を上書き保持、未読込は faderLive へ直接。
-   * fadeMs>0 なら現在の出力からその look へ fadeMs かけてフェードする。
-   */
+  private activeAction: {
+    id: string | null; // 解除フェード中は null
+    values: Record<number, number>;
+    fade?: {
+      from: Record<number, number>;
+      to: Record<number, number>;
+      startMs: number;
+      durationMs: number;
+    };
+  } | null = null;
+
+  /** 一つの Action を有効にし、再度押されたときは解除する。 */
   actionDown(actionId: string, fadeMs = 0): void {
     const action = this.project.actions.find((a) => a.id === actionId);
     if (!action) return;
-    if (this.applyActionLook(action, fadeMs)) {
-      this.notifyProject();
+    const releasing = this.activeAction?.id === actionId;
+    const target = action.steps[0]?.values ?? {};
+    const values: Record<number, number> = {};
+    for (const [key, value] of Object.entries(target)) {
+      const ch = Number(key);
+      if (Number.isInteger(ch) && ch >= 0 && ch < UNIVERSE_SIZE) values[ch] = clamp255(value);
+    }
+    if (!releasing && Object.keys(values).length === 0) return;
+    const id = releasing ? null : actionId;
+    const to = releasing ? {} : values;
+    if (Number.isFinite(fadeMs) && fadeMs > 0) {
+      const now = this.nowFn();
+      this.advanceActiveActionFade(now);
+      const ctx = contextFromRuntime(this.runtime, this.activeAction?.values);
+      const from: Record<number, number> = {};
+      for (const key of Object.keys({ ...this.activeAction?.values, ...to })) {
+        const ch = Number(key);
+        from[ch] = resolveChannel(ctx, ch);
+      }
+      this.activeAction = { id, values: { ...from }, fade: {
+        from, to, startMs: now, durationMs: fadeMs,
+      } };
+    } else {
+      this.activeAction = releasing ? null : { id, values };
+    }
+    this.emitState();
+  }
+
+  private advanceActiveActionFade(now: number): void {
+    const action = this.activeAction;
+    const fade = action?.fade;
+    if (!action || !fade) return;
+    const progress = clamp01((now - fade.startMs) / fade.durationMs);
+    if (progress >= 1) {
+      this.activeAction = action.id === null ? null : { id: action.id, values: fade.to };
       this.emitState();
+      return;
+    }
+    const underlying = contextFromRuntime(this.runtime);
+    for (const [key, from] of Object.entries(fade.from)) {
+      const ch = Number(key);
+      const target = fade.to[ch] ?? resolveChannel(underlying, ch);
+      action.values[ch] = Math.round(lerp(from, target, progress));
     }
   }
 
   /**
    * Action の look（step0）を faderLive へ書き込む。Show 読込中は busking も立てる。
    * fadeMs>0 なら即時書き込まず、現在の出力を起点に faderFade を仕込んで tick で補間する。
-   * fromZero=true のときは look 対象 ch の起点を 0（黒）にして立ち上げる。EDIT の取り込み
-   * プレビューで、フェーダーが既に look 値でも（from===to にならず）フェードを可視化するため。
+   * EDIT のフェードプレビューは 0（黒）から立ち上げる。
    * @returns 1ch でも look 対象があれば true。
    */
-  private applyActionLook(action: ActionButton, fadeMs = 0, fromZero = false): boolean {
+  private applyActionLook(action: ActionButton, fadeMs: number): boolean {
     const step = action.steps[0];
     if (!step) return false;
     const showLoaded = this.runtime.show !== null;
@@ -1110,14 +1082,14 @@ export class Engine {
       return true;
     }
 
-    // フェード取り込み: 現在の出力（プリマスター）を起点に look へ補間する。
+    // フェード対象以外のチャンネルは現在の値を維持する。
     const from = new Array(UNIVERSE_SIZE).fill(0);
     resolveFrame(contextFromRuntime(this.runtime), from);
     const to = from.slice();
     for (const [ch, v] of entries) {
       to[ch] = v;
       if (showLoaded) this.runtime.busking[ch] = true; // look ch は busking で上書き保持
-      if (fromZero) from[ch] = 0; // プレビューは黒から立ち上げる
+      from[ch] = 0;
       this.runtime.faderLive[ch] = from[ch]; // 起点に合わせて段差を無くす
     }
     this.runtime.faderFade = { from, to, startMs: this.nowFn(), durMs: fadeMs, delayMs: 0 };
@@ -1211,7 +1183,7 @@ export class Engine {
     }
     // 取り込みプレビューは黒から立ち上げてフェードを見せる（編集中で faders が既に
     // look 値でも即時にならないように）。fadeMs=0 の即時取り込みには影響しない。
-    this.applyActionLook(action, fadeMs, true);
+    this.applyActionLook(action, fadeMs);
     this.notifyProject();
     this.emitState();
   }
@@ -1229,6 +1201,7 @@ export class Engine {
     if (!this.editable) return;
     this.pushUndo();
     this.project.actions = this.project.actions.filter((a) => a.id !== actionId);
+    if (this.activeAction?.id === actionId) this.activeAction = null;
     if (this.runtime.editingActionId === actionId) this.runtime.editingActionId = null;
     this.notifyProject();
     this.emitState();
@@ -1594,6 +1567,8 @@ export class Engine {
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       editingActionId: this.runtime.editingActionId,
+      activeActionId: this.activeAction?.id ?? null,
+      actionChannels: Object.keys(this.activeAction?.values ?? {}).map(Number),
       playback:
         show && this.activeShow
           ? {
@@ -1667,8 +1642,9 @@ export class Engine {
     this.maybeAutoAdvance(now);
     if (this.runtime.show) applyFade(this.runtime.show, now);
     this.advanceFaderFade(now);
+    this.advanceActiveActionFade(now);
 
-    const ctx = contextFromRuntime(this.runtime);
+    const ctx = contextFromRuntime(this.runtime, this.activeAction?.values);
     resolveFrame(ctx, this.runtime.output);
     this.applyMaster(this.runtime.output);
 
@@ -1700,13 +1676,15 @@ export class Engine {
       return;
     }
     const m = this.runtime.masterLevel;
-    if (m >= 255) return;
     if (m <= 0) {
       out.fill(0);
       return;
     }
     const f = m / 255;
-    for (let ch = 0; ch < UNIVERSE_SIZE; ch++) out[ch] = Math.round(out[ch] * f);
+    for (let ch = 0; ch < UNIVERSE_SIZE; ch++) {
+      // GM 100% のフェードは、従来の送信バイトと同じ切り捨てを出力フレームにも適用する。
+      out[ch] = m >= 255 ? clampDmx(out[ch]) : Math.round(out[ch] * f);
+    }
   }
 
   private updateMeasuredHz(now: number): void {

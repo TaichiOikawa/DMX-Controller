@@ -1,11 +1,12 @@
 /**
  * フェーダーバンク（§5.1）。512ch を 32 本ずつ 16 ページに分けて表示し、
- * ページ切替タブでバンクを移動する。SHOW モードの busking 上書き中 ch を purple ハイライト。
+ * ページ切替タブでバンクを移動する。手動上書き中の ch は紫色で示す。
  */
 
 import { ChevronDown, ChevronRight, Palette } from 'lucide-react';
 import { useEffect } from 'react';
 import { Fader } from './Fader';
+import { faderHighlights, type FaderHighlight } from './faderHighlight';
 import { InlineText } from './InlineText';
 import { BANK_COUNT, FADERS_PER_BANK, useDmxStore } from '../store';
 import { cueAt } from '../../engine/playback';
@@ -16,6 +17,7 @@ export function FaderBank() {
   const faders = useDmxStore((s) => s.faders);
   const output = useDmxStore((s) => s.output);
   const busking = useDmxStore((s) => s.busking);
+  const actionChannels = useDmxStore((s) => s.actionChannels);
   const setFader = useDmxStore((s) => s.setFader);
   const releaseChannel = useDmxStore((s) => s.releaseChannel);
   const releaseAll = useDmxStore((s) => s.releaseAll);
@@ -60,10 +62,16 @@ export function FaderBank() {
   const start = bank * FADERS_PER_BANK;
   const channels = Array.from({ length: FADERS_PER_BANK }, (_, i) => start + i);
   const buskingCount = busking.reduce((n, b) => (b ? n + 1 : n), 0);
-  // Show 未読込（解放中）は busking/release の概念を持たず、フェーダーが 1:1 で直接出力。
   const released = activeShowId === null;
-  // busking は SHOW モードのみ（EDIT は CUE オーサリング）。
-  const showBusking = !released && !editable;
+  const showBusking = !released && (!editable || buskingCount > 0);
+  const showReleaseAll = !released && (showBusking || actionChannels.length > 0);
+
+  const actionSet = new Set(actionChannels);
+  const highlights = busking.map((manual, ch): FaderHighlight => {
+    if (actionSet.has(ch)) return 'action';
+    if (editable && editChannels.has(ch)) return 'edit';
+    return manual ? 'busking' : 'none';
+  });
 
   // 折りたたみ時はスリムバーのみ（高さは App 側で解放）。
   if (collapsed) {
@@ -85,12 +93,12 @@ export function FaderBank() {
         ) : null}
         <div className="ml-auto flex items-center gap-1">
           <PickerButton />
-          {showBusking && (
+          {showReleaseAll && (
             <button
               onClick={releaseAll}
-              disabled={buskingCount === 0}
+              disabled={buskingCount === 0 && actionChannels.length === 0}
               className="rounded bg-neutral-800 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-700 disabled:opacity-40"
-              title="busking を全解除（値を 0 に戻す）"
+              title="busking と Action を解除"
             >
               RELEASE 全
             </button>
@@ -116,9 +124,8 @@ export function FaderBank() {
           const to = (b + 1) * FADERS_PER_BANK;
           const active = b === bank;
           const name = bankLabels?.[b];
-          const hasBusking =
-            showBusking &&
-            busking.slice(b * FADERS_PER_BANK, (b + 1) * FADERS_PER_BANK).some(Boolean);
+          const bankHighlights = new Set(highlights.slice(from - 1, to));
+          if (busking.slice(from - 1, to).some(Boolean)) bankHighlights.add('busking');
           return (
             <button
               key={b}
@@ -131,9 +138,12 @@ export function FaderBank() {
               title={name ? `${name}（CH ${from}–${to}）` : `CH ${from}–${to}`}
             >
               {name ?? `${from}-${to}`}
-              {hasBusking && (
-                <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-purple-400" />
-              )}
+              <span className="absolute right-0.5 top-0.5 flex gap-px">
+                {Array.from(bankHighlights).filter((kind) => kind !== 'none').sort().map((kind) => (
+                  <span key={kind} title={faderHighlights[kind].label}
+                    className={`h-1.5 w-1.5 rounded-full ${faderHighlights[kind].badge}`} />
+                ))}
+              </span>
             </button>
           );
         })}
@@ -157,20 +167,20 @@ export function FaderBank() {
           {released ? (
             <span className="text-[11px] text-neutral-500">直接出力（Show 未読込）</span>
           ) : showBusking ? (
-            <>
-              <span className="text-[11px] text-neutral-400">
-                busking: <span className="font-mono text-purple-300">{buskingCount}</span> ch
-              </span>
-              <button
-                onClick={releaseAll}
-                disabled={buskingCount === 0}
-                className="rounded bg-neutral-800 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-700 disabled:opacity-40"
-                title="busking を全解除（値を 0 に戻す）"
-              >
-                RELEASE 全
-              </button>
-            </>
+            <span className="text-[11px] text-neutral-400">
+              busking: <span className="font-mono text-purple-300">{buskingCount}</span> ch
+            </span>
           ) : null}
+          {showReleaseAll && (
+            <button
+              onClick={releaseAll}
+              disabled={buskingCount === 0 && actionChannels.length === 0}
+              className="rounded bg-neutral-800 px-2 py-1 text-[11px] text-neutral-300 hover:bg-neutral-700 disabled:opacity-40"
+              title="busking と Action を解除"
+            >
+              RELEASE 全
+            </button>
+          )}
         </div>
       </div>
 
@@ -178,25 +188,29 @@ export function FaderBank() {
       <div className="flex min-h-0 flex-1 gap-1 overflow-x-auto rounded-lg bg-neutral-900/60 p-3 ring-1 ring-neutral-800">
         {channels.map((ch) => {
           const inEditTarget = editChannels.has(ch);
+          const manual = busking[ch];
           return (
             <Fader
               key={ch}
               ch={ch}
               value={faders[ch]}
               output={output[ch]}
-              busking={showBusking && busking[ch]}
-              inSelectedCue={inEditTarget}
+              busking={manual}
+              highlight={highlights[ch]}
+              clearable={inEditTarget || manual || (released && faders[ch] > 0)}
+              clearTitle={inEditTarget ? (editingAction ? 'Action の登録値を 0 に' : 'CUE から削除') : manual ? '手動上書きを解除' : '値を 0 に'}
               released={released}
               label={channelLabels?.[ch]}
               editable={editable}
               onChange={(v) => setFader(ch, v)}
               onClear={
-                editingAction
-                  ? () => setFader(ch, 0) // Action look から ch を外す（0 で除外）
+                inEditTarget && editingAction
+                  ? () => setFader(ch, 0)
                   : inEditTarget && selectedCue
                     ? () => deleteCueChannel(selectedCue.id, ch)
                     : () => releaseChannel(ch)
               }
+              onReleaseOverride={inEditTarget && manual ? () => releaseChannel(ch) : undefined}
               onLabelChange={(label) => window.dmx.setChannelLabel(ch, label)}
             />
           );

@@ -7,15 +7,14 @@
  *   2. show 層          … アクティブ Show が GO 済みで制御する ch（footprint 内）は tracked[ch]
  *   3. フェーダー基準層  … どの CUE も制御しない ch / show 未読込時は faderLive[ch]
  *
- * Action は look を programmer（faderLive / busking）へ取り込む方式（§5.6）のため、
- * 専用のオーバーライド層は持たない。単一プレイヘッドで並列再生も無いので、
- * 複数ソース間の HTP（最大値）計算は不要（show 層は単一ソース）。
+ * 有効な Action が指定する ch では、Action の値を優先する。
  */
 
 import { UNIVERSE_SIZE, type EngineRuntime } from '../shared/types';
 
 /** 合成に必要な入力を抽象化したビュー。 */
 export interface MixContext {
+  actionValues?: Record<number, number>;
   faderLive: number[];
   busking: boolean[];
   /** show 層がこの ch を制御しているか（未指定は「制御なし」＝show 未読込/未 GO）。 */
@@ -26,6 +25,9 @@ export interface MixContext {
 
 /** 単一 ch の出力値を優先スタックに従って決定する（§6 擬似コードに対応）。 */
 export function resolveChannel(ctx: MixContext, ch: number): number {
+  const actionValue = ctx.actionValues?.[ch];
+  if (actionValue !== undefined) return actionValue;
+
   // 1. busking 層（SHOW モードのライブ上書き・HTP 無視・下げれば下がる）
   if (ctx.busking[ch]) {
     return ctx.faderLive[ch];
@@ -52,7 +54,7 @@ export function resolveFrame(ctx: MixContext, out: number[]): void {
  * EngineRuntime から MixContext を組み立てる。層2（show）を `rt.show` から構築。
  * 「show 制御中」= Show が GO 済み（mainIndex >= 0）かつ `controlled[ch]`。
  */
-export function contextFromRuntime(rt: EngineRuntime): MixContext {
+export function contextFromRuntime(rt: EngineRuntime, actionValues?: Record<number, number>): MixContext {
   const show = rt.show;
   const active = show !== null && show.mainIndex >= 0;
 
@@ -65,6 +67,7 @@ export function contextFromRuntime(rt: EngineRuntime): MixContext {
     : undefined;
 
   return {
+    actionValues,
     faderLive: rt.faderLive,
     busking: rt.busking,
     showControls,

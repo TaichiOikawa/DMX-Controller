@@ -398,39 +398,60 @@ function actionButton(values: Record<number, number>): ActionButton {
   return { id: 'act', name: 'A', steps: [{ values, fadeInMs: 0, holdMs: 1000 }] };
 }
 
-describe('Action 発火（look を programmer へ取り込んで保持）', () => {
-  it('actionDown は look をフェーダーへ確定し、解除されず保持される（オーバーライドではない）', () => {
+describe.each(['edit', 'show'] as const)('Action の一時上書き (%s)', (mode) => {
+  it('toggles an Action without changing the underlying fader values', () => {
     const { engine } = makeEngine();
     const p = projectWithSequence([]);
     p.actions = [actionButton({ 0: 255 })];
+    p.faders[0] = 30;
     engine.loadProject(p);
+    engine.setMode(mode);
     engine.actionDown('act');
     engine.tick(0);
     expect(engine.getOutput()[0]).toBe(255);
-    expect(engine.getProject().faders[0]).toBe(255);
+    expect(engine.getProject().faders[0]).toBe(30);
+    expect(engine.getState().activeActionId).toBe('act');
 
     engine.tick(1000); // 時間が経っても解除されず保持される。
     expect(engine.getOutput()[0]).toBe(255);
+    engine.actionDown('act');
+    engine.tick(1000);
+    expect(engine.getOutput()[0]).toBe(30);
+    expect(engine.getState().activeActionId).toBeNull();
   });
 
-  it('SHOW モードでは busking で CUE を上書きして保持する', () => {
+  it('holds its values across GO and releases the previous Action when switching', () => {
     const { engine } = makeEngine();
-    const p = projectWithSequence([cueEntry(cue('c1', { 0: 100 }))]);
-    p.actions = [actionButton({ 0: 255 })];
+    const p = projectWithSequence([
+      cueEntry(cue('c1', { 0: 100, 1: 70 })),
+      cueEntry(cue('c2', { 0: 120, 1: 90 })),
+    ]);
+    p.actions = [actionButton({ 0: 255 }), { ...actionButton({ 1: 0 }), id: 'other' }];
     engine.loadProject(p);
     engine.loadShow('show1');
-    engine.setMode('show');
+    engine.setMode(mode);
     engine.go();
     engine.tick(0);
     expect(engine.getOutput()[0]).toBe(100); // cue
 
     engine.actionDown('act');
     engine.tick(0);
-    expect(engine.getOutput()[0]).toBe(255); // フェーダー(busking)が cue を上書きして保持
-    expect(engine.getState().busking[0]).toBe(true);
+    expect(engine.getOutput().slice(0, 2)).toEqual([255, 70]);
+    expect(engine.getState().busking[0]).toBe(false);
 
+    engine.go();
     engine.tick(1000);
-    expect(engine.getOutput()[0]).toBe(255); // 保持し続ける
+    expect(engine.getOutput().slice(0, 2)).toEqual([255, 90]);
+
+    engine.actionDown('other');
+    engine.tick(1000);
+    expect(engine.getOutput().slice(0, 2)).toEqual([120, 0]);
+    expect(engine.getState().activeActionId).toBe('other');
+
+    engine.releaseCapture();
+    engine.tick(1000);
+    expect(engine.getOutput().slice(0, 2)).toEqual([120, 90]);
+    expect(engine.getState().activeActionId).toBeNull();
   });
 
   it('actionDown with fadeMs fades the look in over time (no show)', () => {
@@ -438,6 +459,7 @@ describe('Action 発火（look を programmer へ取り込んで保持）', () =
     const p = projectWithSequence([]);
     p.actions = [actionButton({ 0: 200 })];
     engine.loadProject(p);
+    engine.setMode(mode);
     clock.now = 0;
     engine.actionDown('act', 1000); // 0 -> 200 over 1000ms
     engine.tick(0);
@@ -455,13 +477,13 @@ describe('Action 発火（look を programmer へ取り込んで保持）', () =
     expect(engine.getOutput()[0]).toBe(200);
   });
 
-  it('fade crossfades from the current cue value in SHOW (busking)', () => {
+  it('fades from the current cue value', () => {
     const { engine, clock } = makeEngine();
     const p = projectWithSequence([cueEntry(cue('c1', { 0: 100 }))]);
     p.actions = [actionButton({ 0: 200 })];
     engine.loadProject(p);
     engine.loadShow('show1');
-    engine.setMode('show');
+    engine.setMode(mode);
     engine.go();
     engine.tick(0);
     expect(engine.getOutput()[0]).toBe(100); // cue
@@ -478,35 +500,126 @@ describe('Action 発火（look を programmer へ取り込んで保持）', () =
     clock.now = 1000;
     engine.tick(1000);
     expect(engine.getOutput()[0]).toBe(200);
-    expect(engine.getState().busking[0]).toBe(true);
+    expect(engine.getState().activeActionId).toBe('act');
   });
 
-  it('空 look の Action を発火しても進行中の faderFade を破棄しない', () => {
+  it('cancels a running Action fade when switching to another Action', () => {
     const { engine, clock } = makeEngine();
     const p = projectWithSequence([]);
     p.actions = [
       actionButton({ 0: 200 }),
-      { id: 'empty', name: 'E', steps: [{ values: {}, fadeInMs: 0, holdMs: 1000 }] },
+      { ...actionButton({ 0: 240, 1: 160 }), id: 'other' },
     ];
     engine.loadProject(p);
+    engine.setMode(mode);
     clock.now = 0;
     engine.actionDown('act', 1000); // 0 -> 200 over 1000ms
     clock.now = 500;
     engine.tick(500);
     expect(engine.getOutput()[0]).toBe(100); // フェード中間
 
-    engine.actionDown('empty'); // 空 look: no-op（フェードを巻き込まない）
+    engine.actionDown('other', 500);
     clock.now = 750;
     engine.tick(750);
-    expect(engine.getOutput()[0]).toBe(150); // フェードは継続
+    expect(engine.getOutput().slice(0, 2)).toEqual([170, 80]);
 
+    engine.actionDown('other', 500);
     clock.now = 1000;
     engine.tick(1000);
-    expect(engine.getOutput()[0]).toBe(200); // 完了
+    expect(engine.getOutput().slice(0, 2)).toEqual([85, 40]);
+    engine.tick(1250);
+    expect(engine.getOutput().slice(0, 2)).toEqual([0, 0]);
+    expect(engine.getState().activeActionId).toBeNull();
+  });
+
+  it('interrupts A to B with C at half master and ignores empty Actions', () => {
+    const { engine, clock } = makeEngine();
+    const p = projectWithSequence([]);
+    p.actions = [actionButton({ 0: 200 }), { ...actionButton({ 1: 200 }), id: 'B' },
+      { ...actionButton({ 2: 200 }), id: 'C' }, { ...actionButton({}), id: 'empty' }];
+    engine.loadProject(p);
+    engine.setMode(mode);
+    engine.setMasterLevel(128);
+    clock.now = 0;
+    engine.actionDown('act');
+    engine.actionDown('B', 1000);
+    engine.tick(0);
+    expect(engine.getOutput().slice(0, 3)).toEqual([100, 0, 0]);
+    clock.now = 500;
+    engine.actionDown('empty', 1000);
+    expect(engine.getState().activeActionId).toBe('B');
+    engine.actionDown('C', 1000);
+    expect(engine.getState().actionChannels).toEqual([0, 1, 2]);
+    engine.tick(500);
+    expect(engine.getOutput().slice(0, 3)).toEqual([50, 50, 0]);
+    engine.tick(1000);
+    expect(engine.getOutput().slice(0, 3)).toEqual([25, 25, 50]);
+    engine.tick(1500);
+    expect(engine.getState().actionChannels).toEqual([2]);
+    expect(engine.getOutput().slice(0, 3)).toEqual([0, 0, 100]);
+  });
+
+  it('releases toward the running cue each frame and relinquishes the channel', () => {
+    const { engine, clock } = makeEngine();
+    const p = projectWithSequence([cueEntry(cue('first', { 0: 0 })),
+      cueEntry(cue('next', { 0: 200 }, 2000))]);
+    p.actions = [actionButton({ 0: 0 })];
+    engine.loadProject(p);
+    engine.loadShow('show1');
+    engine.setMode(mode);
+    clock.now = 0;
+    engine.go();
+    engine.tick(0);
+    engine.actionDown('act');
+    engine.go();
+    engine.actionDown('act', 1000);
+    engine.tick(0);
+    expect(engine.getOutput()[0]).toBe(0);
+    engine.tick(500);
+    expect(engine.getState().actionChannels).toEqual([0]);
+    expect(engine.getOutput()[0]).toBe(25);
+    engine.tick(1000);
+    expect(engine.getOutput()[0]).toBe(100);
+    engine.tick(2000);
+    expect(engine.getState().actionChannels).toEqual([]);
+    expect(engine.getOutput()[0]).toBe(200);
   });
 });
 
 describe('Action authoring (global / overwrite)', () => {
+  it('keeps the editing selection when toggling an Action', () => {
+    const { engine } = makeEngine();
+    const p = projectWithSequence([]);
+    p.actions = [actionButton({ 0: 200 })];
+    engine.loadProject(p);
+    engine.selectActionForEdit('act');
+
+    engine.actionDown('act');
+    expect(engine.getState().editingActionId).toBe('act');
+    engine.actionDown('act');
+    expect(engine.getState().editingActionId).toBe('act');
+  });
+
+  it('keeps an active Action across mode changes and clears it when deleted', () => {
+    const { engine } = makeEngine();
+    const p = projectWithSequence([]);
+    p.actions = [actionButton({ 0: 200 })];
+    p.faders[0] = 30;
+    engine.loadProject(p);
+    engine.actionDown('act');
+
+    engine.setMode('show');
+    expect(engine.getState().activeActionId).toBe('act');
+    engine.setMode('edit');
+    engine.tick(0);
+    expect(engine.getOutput()[0]).toBe(200);
+
+    engine.deleteAction('act');
+    engine.tick(0);
+    expect(engine.getState().activeActionId).toBeNull();
+    expect(engine.getOutput()[0]).toBe(30);
+  });
+
   it('addAction creates an empty, selected Action; faders then write its look (no show)', () => {
     const { engine } = makeEngine();
     engine.loadProject(projectWithSequence([])); // 未 loadShow（解放中）
@@ -529,13 +642,16 @@ describe('Action authoring (global / overwrite)', () => {
     expect(engine.getProject().actions[0].steps[0].values).toEqual({ 0: 0, 5: 200 });
   });
 
-  it('selecting a cue deselects the editing Action (faders go back to the cue)', () => {
+  it.each(['GO', 'row'])('%s selects the cue for fader editing', (command) => {
     const { engine } = makeEngine();
     engine.loadProject(projectWithSequence([cueEntry(cue('c1', { 0: 10 }))]));
     engine.loadShow('show1');
     engine.addAction('A1');
     expect(engine.getState().editingActionId).not.toBeNull();
-    engine.goTo(0, 0); // CUE 選択
+    engine.goBack(); // No previous cue while editing an Action.
+    expect(engine.getState().editingActionId).not.toBeNull();
+    if (command === 'GO') engine.go();
+    else engine.goTo(0, 0);
     expect(engine.getState().editingActionId).toBeNull();
 
     // フェーダーは Action ではなく CUE へ書き込まれる。

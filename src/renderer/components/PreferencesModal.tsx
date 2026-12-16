@@ -286,7 +286,7 @@ function OpenDmxStatusLine({ status }: { status: OpenDmxStatus }) {
   );
 }
 
-/** セクション見出し横の有効/無効トグル（リモート操作セクションと同じ見た目）。 */
+/** 接続セクション見出し横の有効/無効トグル。 */
 function EnableToggle({
   enabled,
   onToggle,
@@ -297,17 +297,23 @@ function EnableToggle({
   title: string;
 }) {
   return (
-    <button
-      onClick={onToggle}
+    <label
       title={title}
-      className={`rounded px-3 py-1 text-[11px] font-semibold ${
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded px-3 py-1 text-[11px] font-semibold focus-within:ring-2 focus-within:ring-sky-400 ${
         enabled
           ? 'bg-emerald-700 text-emerald-50 hover:bg-emerald-600'
           : 'bg-neutral-700 text-neutral-200 hover:bg-neutral-600'
       }`}
     >
-      {enabled ? '有効' : '無効'}
-    </button>
+      <input
+        type="checkbox"
+        checked={enabled}
+        onChange={onToggle}
+        aria-label={title}
+        className="size-3 cursor-pointer accent-emerald-500"
+      />
+      <span>{enabled ? '有効' : '無効'}</span>
+    </label>
   );
 }
 

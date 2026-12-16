@@ -70,12 +70,6 @@ export const Cmd = {
   renameFolder: 'cmd:renameFolder',
   deleteFolder: 'cmd:deleteFolder',
   setShowFolder: 'cmd:setShowFolder',
-  createSetlist: 'cmd:createSetlist',
-  renameSetlist: 'cmd:renameSetlist',
-  deleteSetlist: 'cmd:deleteSetlist',
-  addToSetlist: 'cmd:addToSetlist',
-  removeFromSetlist: 'cmd:removeFromSetlist',
-  moveSetlistEntry: 'cmd:moveSetlistEntry',
   addCue: 'cmd:addCue',
   addGroupEntry: 'cmd:addGroupEntry',
   setGroupLoop: 'cmd:setGroupLoop',
@@ -160,6 +154,8 @@ export const Cmd = {
 export const Evt = {
   /** 可視化用の出力フレーム（~30Hz に間引き） */
   outputFrame: 'evt:outputFrame',
+  /** フェーダー操作の確定値。 */
+  fadersChanged: 'evt:fadersChanged',
   /** 現在 CUE / busking ch / 再生レート 等 */
   engineState: 'evt:engineState',
   /** Project 構造（編集・読込で更新） */
@@ -235,6 +231,17 @@ export interface SetFaderPayload {
   ch: number;
   /** 0-255 */
   value: number;
+  /** メイン画面の楽観更新と対応付ける操作番号。 */
+  requestId?: number;
+}
+
+export interface FaderChange {
+  ch: number;
+  value: number;
+  busking: boolean;
+  requestId?: number;
+  /** 基準値をクリアした場合、編集中の登録値は表示に残す。 */
+  reset?: true;
 }
 
 // ===== リモート操作（スマホ等からの遠隔操作） =====
@@ -243,17 +250,6 @@ export interface SetFaderPayload {
 export interface RemoteCue {
   name: string;
   lyrics: string;
-}
-
-/** リモート画面のセットリスト状態（読込中のみ非 null）。 */
-export interface RemoteSetlist {
-  name: string;
-  /** 現在エントリ index（未開始は -1）。 */
-  index: number;
-  /** エントリ総数。 */
-  total: number;
-  /** 各エントリの Show 名（一覧描画・頭出し用）。 */
-  entries: { name: string }[];
 }
 
 /** リモート画面の Timeline トランスポート状態（Show 読込中のみ非 null）。 */
@@ -268,7 +264,7 @@ export interface RemoteTransport {
 
 /**
  * スマホ等のリモート画面へ配信するビューモデル（renderer が組み立て、main が中継）。
- * 現在/次 CUE・歌詞、モード、ブラックアウト、マスター、セットリスト位置などを反映する。
+ * 現在/次 CUE・歌詞、モード、ブラックアウト、マスターなどを反映する。
  */
 export interface RemoteState {
   mode: EngineMode;
@@ -281,14 +277,14 @@ export interface RemoteState {
   activeShowId: string | null;
   /** 読み込める Show の一覧（スマホから loadShow するため）。 */
   shows: { id: string; name: string }[];
-  setlist: RemoteSetlist | null;
   now: RemoteCue | null;
   next: RemoteCue | null;
   transport: RemoteTransport | null;
   /** 発火できる Action（プロジェクト共通・全 Show で共有）。 */
-  actions: { id: string; name: string }[];
+  actions: { id: string; name: string; empty?: boolean }[];
   /** フェード発火の既定時間（ms・ラベル表示に使う）。 */
   actionFadeMs: number;
+  activeActionId: string | null;
 }
 
 /** リモート画面 → 本体への操作コマンド。 */
@@ -299,7 +295,6 @@ export interface RemoteCommand {
     | 'hold'
     | 'blackout'
     | 'master'
-    | 'setlistGoTo'
     | 'action'
     | 'modeShow'
     | 'loadShow'
@@ -308,7 +303,7 @@ export interface RemoteCommand {
     | 'timelinePlay'
     | 'timelinePause'
     | 'timelineStop';
-  /** master の値（0-255）や setlistGoTo の行 index。 */
+  /** master の値（0-255）。 */
   value?: number;
   /** action 発火の対象 Action id、または loadShow の Show id。 */
   id?: string;
@@ -444,6 +439,7 @@ export interface OpenDmxStatus {
 
 /** 可視化用に間引かれた状態スナップショット（§9 `state`）。 */
 export interface EngineStateSnapshot {
+  actionChannels: number[];
   activeShowId: string | null;
   /** 512: busking（SHOW モードのライブ上書き）中フラグ */
   busking: boolean[];
@@ -466,6 +462,7 @@ export interface EngineStateSnapshot {
   canRedo: boolean;
   /** EDIT モードで編集対象に選択中の Action id（未選択は null）。 */
   editingActionId: string | null;
+  activeActionId: string | null;
   /** 読込中 Show の再生状態（未読込は null）。 */
   playback: PlaybackStatus | null;
 }
@@ -476,7 +473,7 @@ export interface EngineStateSnapshot {
  */
 export interface DmxBridge {
   // フェーダー / 設定
-  setFader(ch: number, value: number): void;
+  setFader(ch: number, value: number, requestId?: number): void;
   updateArtnetSettings(settings: ArtnetSettings): void;
   /** OpenDMX 設定を更新する（main が必要に応じてポートを開き直す）。 */
   updateOpenDmxSettings(settings: OpenDmxSettings): void;
@@ -526,18 +523,6 @@ export interface DmxBridge {
   deleteFolder(folderId: string): void;
   /** Show の所属フォルダを設定/解除する（null でルートへ）。 */
   setShowFolder(showId: string, folderId: string | null): void;
-  /** セットリストを作成する。 */
-  createSetlist(name?: string): void;
-  /** セットリスト名を変更する（空文字は無視）。 */
-  renameSetlist(setlistId: string, name: string): void;
-  /** セットリストを削除する。 */
-  deleteSetlist(setlistId: string): void;
-  /** Show 参照をセットリスト末尾に追加する（実在する Show のみ）。 */
-  addToSetlist(setlistId: string, showId: string): void;
-  /** セットリストからエントリを削除する。 */
-  removeFromSetlist(setlistId: string, entryId: string): void;
-  /** セットリスト内のエントリを並び替える。 */
-  moveSetlistEntry(setlistId: string, entryId: string, toIndex: number): void;
   addCue(showId: string, opts?: AddCueOptions): void;
   addGroupEntry(showId: string, name?: string): void;
   setGroupLoop(groupId: string, loop: boolean): void;
@@ -675,6 +660,7 @@ export interface DmxBridge {
 
   // 購読（解除関数を返す）
   onOutputFrame(cb: (frame: number[]) => void): () => void;
+  onFadersChanged(cb: (changes: FaderChange[]) => void): () => void;
   onEngineState(cb: (state: EngineStateSnapshot) => void): () => void;
   onProject(cb: (project: Project) => void): () => void;
   onDirty(cb: (state: DirtyState) => void): () => void;

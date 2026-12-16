@@ -16,6 +16,7 @@ import {
   type DirtyState,
   type DmxBridge,
   type EngineStateSnapshot,
+  type FaderChange,
   type MenuAction,
   type RemoteCommand,
   type SerialPortInfo,
@@ -32,8 +33,8 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 
 const api: DmxBridge = {
   // フェーダー / 設定
-  setFader(ch, value) {
-    ipcRenderer.send(Cmd.setFader, { ch, value });
+  setFader(ch, value, requestId) {
+    ipcRenderer.send(Cmd.setFader, { ch, value, requestId });
   },
   updateArtnetSettings(settings: ArtnetSettings) {
     ipcRenderer.send(Cmd.updateArtnetSettings, settings);
@@ -134,24 +135,6 @@ const api: DmxBridge = {
   },
   setShowFolder(showId, folderId) {
     ipcRenderer.send(Cmd.setShowFolder, showId, folderId);
-  },
-  createSetlist(name) {
-    ipcRenderer.send(Cmd.createSetlist, name);
-  },
-  renameSetlist(setlistId, name) {
-    ipcRenderer.send(Cmd.renameSetlist, setlistId, name);
-  },
-  deleteSetlist(setlistId) {
-    ipcRenderer.send(Cmd.deleteSetlist, setlistId);
-  },
-  addToSetlist(setlistId, showId) {
-    ipcRenderer.send(Cmd.addToSetlist, setlistId, showId);
-  },
-  removeFromSetlist(setlistId, entryId) {
-    ipcRenderer.send(Cmd.removeFromSetlist, setlistId, entryId);
-  },
-  moveSetlistEntry(setlistId, entryId, toIndex) {
-    ipcRenderer.send(Cmd.moveSetlistEntry, setlistId, entryId, toIndex);
   },
   addCue(showId, opts?: AddCueOptions) {
     ipcRenderer.send(Cmd.addCue, showId, opts);
@@ -345,6 +328,9 @@ const api: DmxBridge = {
   // 購読
   onOutputFrame(cb) {
     return subscribe<number[]>(Evt.outputFrame, cb);
+  },
+  onFadersChanged(cb) {
+    return subscribe<FaderChange[]>(Evt.fadersChanged, cb);
   },
   onEngineState(cb) {
     return subscribe<EngineStateSnapshot>(Evt.engineState, cb);

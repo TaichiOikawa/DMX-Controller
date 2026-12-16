@@ -2,7 +2,7 @@
 # `yarn dist` / `yarn dist:win` などから参照される（package.json の scripts を参照）。
 # 前段の `yarn build`（tsc -b && vite build）が dist/ と dist-electron/ を生成済みである前提。
 appId: com.taichioikawa.dmxconsole
-productName: DMX Console
+productName: DMX Controller
 copyright: Copyright © 2026 TaichiOikawa
 
 # パッケージへ同梱するファイル。
@@ -42,8 +42,8 @@ directories:
 # 無ければアプリアイコンが使われる。
 fileAssociations:
   - ext: dmxproj
-    name: DMX Console Project
-    description: DMX Console プロジェクト
+    name: DMX Controller Project
+    description: DMX Controller プロジェクト
     role: Editor
     mimeType: application/x-dmxproj
 
@@ -70,4 +70,4 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: DMX Console
+  shortcutName: DMX Controller

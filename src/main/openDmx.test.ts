@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { allocDmxFrame, encodeLcsPacket, writeDmxFrame } from './openDmx';
+import { allocDmxFrame, encodeDmxLightingPacket, writeDmxFrame } from './openDmx';
 import { UNIVERSE_SIZE } from '../shared/types';
 
 describe('writeDmxFrame', () => {
@@ -54,9 +54,9 @@ describe('writeDmxFrame', () => {
 const cksumOf = (packet: Buffer) =>
   packet.subarray(2, packet.length - 1).reduce((a, b) => a ^ b, 0);
 
-describe('encodeLcsPacket', () => {
+describe('encodeDmxLightingPacket', () => {
   it('SOF + type + len(LE) + payload + cksum の枠に入れる', () => {
-    const packet = encodeLcsPacket(0x01, Uint8Array.from([0x10, 0x20, 0x30]));
+    const packet = encodeDmxLightingPacket(0x01, Uint8Array.from([0x10, 0x20, 0x30]));
     expect(packet).toHaveLength(6 + 3);
     expect([...packet.subarray(0, 5)]).toEqual([0xa5, 0x5a, 0x01, 0x03, 0x00]);
     expect([...packet.subarray(5, 8)]).toEqual([0x10, 0x20, 0x30]);
@@ -64,19 +64,19 @@ describe('encodeLcsPacket', () => {
   });
 
   it('長さをリトルエンディアンで書く（512ch なら 00 02）', () => {
-    const packet = encodeLcsPacket(0x01, new Uint8Array(UNIVERSE_SIZE));
+    const packet = encodeDmxLightingPacket(0x01, new Uint8Array(UNIVERSE_SIZE));
     expect([...packet.subarray(0, 5)]).toEqual([0xa5, 0x5a, 0x01, 0x00, 0x02]);
     expect(packet).toHaveLength(6 + UNIVERSE_SIZE);
   });
 
   it('空 payload（PING / BLACKOUT）は 6 バイトになる', () => {
-    const packet = encodeLcsPacket(0x02, new Uint8Array(0));
+    const packet = encodeDmxLightingPacket(0x02, new Uint8Array(0));
     expect([...packet]).toEqual([0xa5, 0x5a, 0x02, 0x00, 0x00, 0x02]);
   });
 
   it('cksum は type / len / payload 全部の XOR', () => {
     // 0xA5 が payload に出てもスタッフィングしない（長さで区切るため）。
-    const packet = encodeLcsPacket(0x01, Uint8Array.from([0xa5, 0x5a, 0xff]));
+    const packet = encodeDmxLightingPacket(0x01, Uint8Array.from([0xa5, 0x5a, 0xff]));
     expect(packet).toHaveLength(6 + 3);
     expect(packet[packet.length - 1]).toBe(0x01 ^ 0x03 ^ 0x00 ^ 0xa5 ^ 0x5a ^ 0xff);
   });

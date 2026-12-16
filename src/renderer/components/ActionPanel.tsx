@@ -6,9 +6,7 @@
  *   - 通常（strip）: SHOW × Show 読込時。横スクロールの帯。
  *   - 折りたたみ（bar）: EDIT × Show 読込時の既定。細いバー＋展開ボタン。
  *
- * カードのメインボタン:
- *   - SHOW × Show 読込: 発火（press-once=look へ動かし保持 / hold=押下中）
- *   - それ以外（EDIT、または Show 未読込）: look を programmer（フェーダー）へキャプチャ
+ * カードのメインボタンは両モードで Action を有効化・切り替え・解除する。
  * 編集対象の選択は右下の小さな ✎ ボタン（EDIT のみ）。フェーダー操作が選択 look へ書かれる。
  * Action は全 Show で共通。
  */
@@ -21,6 +19,7 @@ import { InlineText } from './InlineText';
 export function ActionPanel({ big = false }: { big?: boolean }) {
   const project = useDmxStore((s) => s.project);
   const editingActionId = useDmxStore((s) => s.editingActionId);
+  const activeActionId = useDmxStore((s) => s.activeActionId);
   const liveFaderCount = useDmxStore((s) => s.faders.reduce((n, v) => (v > 0 ? n + 1 : n), 0));
   const editable = useDmxStore((s) => s.mode === 'edit');
   const released = useDmxStore((s) => s.activeShowId === null);
@@ -88,14 +87,11 @@ export function ActionPanel({ big = false }: { big?: boolean }) {
         )}
         <span className="text-[10px] text-neutral-600">
           {editable
-            ? '✎ で編集対象を選び、フェーダーで作成'
-            : released
-              ? 'クリックで look をフェーダーへ取り込み'
-              : 'クリックで発火'}
+            ? 'クリックで有効／解除 · ✎ で編集'
+            : 'クリックで有効／解除'}
         </span>
 
-        {/* フェードボタンの取り込み時間（秒）。 */}
-        <label className="ml-auto flex items-center gap-1 text-[10px] text-neutral-400" title="フェードボタンの取り込み時間（秒）">
+        <label className="ml-auto flex items-center gap-1 text-[10px] text-neutral-400" title="Action のフェード時間（秒）">
           <span>フェード</span>
           <input
             type="number"
@@ -127,6 +123,7 @@ export function ActionPanel({ big = false }: { big?: boolean }) {
               key={a.id}
               action={a}
               selected={editingActionId === a.id}
+              active={activeActionId === a.id}
               editable={editable}
               released={released}
               big={big}
@@ -143,6 +140,7 @@ export function ActionPanel({ big = false }: { big?: boolean }) {
 function ActionCard({
   action,
   selected,
+  active,
   editable,
   released,
   big,
@@ -151,16 +149,15 @@ function ActionCard({
 }: {
   action: ActionButton;
   selected: boolean;
+  active: boolean;
   editable: boolean;
   released: boolean;
   big: boolean;
   liveFaderCount: number;
   fadeMs: number;
 }) {
-  const triggerMode = !editable && !released; // SHOW × Show 読込時のみ発火、ほかはキャプチャ
   const chCount = Object.keys(action.steps[0]?.values ?? {}).length;
 
-  // メイン（即時）とフェード取り込み。発火 / キャプチャいずれも look を取り込んで保持。
   // キーボード/リモートと同じ store.applyAction を用いて挙動を一元化する。
   const apply = (ms: number): void => useDmxStore.getState().applyAction(action.id, ms);
   const fadeSec = (fadeMs / 1000).toString();
@@ -168,37 +165,37 @@ function ActionCard({
   return (
     <div
       className={`flex shrink-0 flex-col gap-1 rounded bg-neutral-800/40 p-1.5 ring-1 ${
-        selected ? 'ring-sky-500' : 'ring-neutral-800'
+        active ? 'ring-emerald-500' : selected ? 'ring-sky-500' : 'ring-neutral-800'
       } ${big ? 'w-40' : 'w-32'}`}
     >
-      {/* メインボタンを 3:2 に分割。左=即時、右=フェード取り込み。 */}
+      {/* 左は即時、右はフェードで有効化・解除する。 */}
       <div className="flex gap-px">
         <button
           onClick={() => apply(0)}
+          disabled={!active && chCount === 0}
+          aria-pressed={active}
           className={`flex-[3] select-none rounded-l font-bold transition-colors ${
             big ? 'py-5 text-base' : 'py-3 text-sm'
-          } bg-neutral-700 text-neutral-100 hover:bg-neutral-600`}
-          title={
-            triggerMode
-              ? 'クリックでフェーダーをこの look へ即時で動かして保持'
-              : 'クリックで look をフェーダーへ取り込み（キャプチャ）'
-          }
+          } ${active ? 'bg-emerald-700 text-emerald-50 hover:bg-emerald-600' : 'bg-neutral-700 text-neutral-100 hover:bg-neutral-600'}`}
+          title={active ? 'この Action を解除' : 'この Action を即時に有効化'}
         >
           {action.name || 'Action'}
         </button>
         <button
           onClick={() => apply(fadeMs)}
+          disabled={!active && chCount === 0}
+          aria-pressed={active}
           className={`flex flex-[2] select-none items-center justify-center gap-0.5 rounded-r font-bold transition-colors ${
             big ? 'py-5 text-xs' : 'py-3 text-[11px]'
-          } bg-sky-700 text-sky-50 hover:bg-sky-600`}
-          title={`${fadeSec} 秒かけてこの look へフェード`}
+          } ${active ? 'bg-emerald-800 text-emerald-50 hover:bg-emerald-700' : 'bg-sky-700 text-sky-50 hover:bg-sky-600'}`}
+          title={active ? `${fadeSec} 秒かけてこの Action を解除` : `${fadeSec} 秒かけてこの look へフェード`}
         >
           <TrendingUp size={big ? 14 : 12} />
           {fadeSec}s
         </button>
       </div>
 
-      {triggerMode && (
+      {!editable && !released && (
         // 本番中のみ: 現在のフェーダー位置を取り込み直す（上書き）。
         <button
           onClick={() => window.dmx.overwriteAction(action.id)}

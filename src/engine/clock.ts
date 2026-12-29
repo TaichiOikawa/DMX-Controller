@@ -17,7 +17,7 @@ export interface ClockOptions {
   /** テスト用に差し替え可能なタイマー（既定は global）。 */
   setTimeoutFn?: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeoutFn?: (handle: ReturnType<typeof setTimeout>) => void;
-  /** テスト用に差し替え可能な時刻取得（既定は Date.now）。 */
+  /** テスト用に差し替え可能な時刻取得（既定は performance.now）。 */
   nowFn?: () => number;
 }
 
@@ -38,7 +38,7 @@ export class Clock {
     this.onTick = opts.onTick;
     this.setTimeoutFn = opts.setTimeoutFn ?? ((cb, ms) => setTimeout(cb, ms));
     this.clearTimeoutFn = opts.clearTimeoutFn ?? ((h) => clearTimeout(h));
-    this.nowFn = opts.nowFn ?? (() => Date.now());
+    this.nowFn = opts.nowFn ?? (() => performance.now());
   }
 
   start(): void {

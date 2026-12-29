@@ -140,7 +140,7 @@ When an input field has focus, keyboard input for that field takes priority.
 
 ### Prerequisites
 - Node.js 24.x
-- pnpm
+- pnpm 11.25.0
 
 ### Cloning the Repository and Installing Dependencies
 ```sh
@@ -200,7 +200,6 @@ pnpm exec electron-builder --win
 Output artifacts are generated in `release/`. Please build Windows packages on Windows.
 
 > [!NOTE]
-> Currently, the `pack` and `dist*` scripts in `package.json` invoke `yarn build` internally. If building exclusively with pnpm, use `pnpm build` and `pnpm exec electron-builder` as shown above.
 
 ## Architecture
 

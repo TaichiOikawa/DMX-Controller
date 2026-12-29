@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Clock } from './clock';
 
 /**
@@ -106,4 +106,27 @@ describe('Clock', () => {
     sched.advanceTo(500);
     expect(count).toBe(atStop);
   });
+});
+
+it('uses a monotonic clock when system time jumps', () => {
+  const sched = new FakeScheduler();
+  const ticks: number[] = [];
+  const monotonic = vi.spyOn(performance, 'now').mockImplementation(sched.nowFn);
+  const wall = vi.spyOn(Date, 'now').mockReturnValue(60000);
+  const clock = new Clock({
+    hz: 40, onTick: ms => ticks.push(ms),
+    setTimeoutFn: sched.setTimeout, clearTimeoutFn: sched.clearTimeout,
+  });
+  try {
+    clock.start();
+    wall.mockReturnValue(0);
+    sched.advanceTo(50);
+    wall.mockReturnValue(120000);
+    sched.advanceTo(100);
+    expect(ticks).toEqual([25, 50, 75, 100]);
+  } finally {
+    clock.stop();
+    monotonic.mockRestore();
+    wall.mockRestore();
+  }
 });

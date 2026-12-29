@@ -20,7 +20,7 @@ export function ActionPanel({ big = false }: { big?: boolean }) {
   const project = useDmxStore((s) => s.project);
   const editingActionId = useDmxStore((s) => s.editingActionId);
   const activeActionId = useDmxStore((s) => s.activeActionId);
-  const liveFaderCount = useDmxStore((s) => s.faders.reduce((n, v) => (v > 0 ? n + 1 : n), 0));
+  const liveFaderCount = useDmxStore((s) => s.liveFaderCount);
   const editable = useDmxStore((s) => s.mode === 'edit');
   const released = useDmxStore((s) => s.activeShowId === null);
   const collapsed = useDmxStore((s) => s.actionsCollapsed);

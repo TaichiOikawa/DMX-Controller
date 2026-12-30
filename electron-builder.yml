@@ -1,6 +1,6 @@
 # electron-builder の設定。
-# `yarn dist` / `yarn dist:win` などから参照される（package.json の scripts を参照）。
-# 前段の `yarn build`（tsc -b && vite build）が dist/ と dist-electron/ を生成済みである前提。
+# `pnpm dist` / `pnpm dist:win` などから参照される（package.json の scripts を参照）。
+# 前段の `pnpm build`（tsc -b && vite build）が dist/ と dist-electron/ を生成済みである前提。
 appId: com.taichioikawa.dmxconsole
 productName: DMX Controller
 copyright: Copyright © 2026 TaichiOikawa
@@ -48,15 +48,13 @@ fileAssociations:
     mimeType: application/x-dmxproj
 
 # 自動更新の配信元（electron-updater が参照する app-update.yml はここから生成される）。
-# GitHub Actions の release ワークフローが `--publish always` でここへアップロードする。
+# GitHub Actions の release ワークフローが GitHub CLI でここへアップロードする。
 publish:
   provider: github
   owner: TaichiOikawa
   repo: DMX-Controller
 
-# Windows: NSIS インストーラ + ポータブル exe（インストール不要で実行可能）。
-# 自動更新が効くのは NSIS 版のみ。ポータブル版は更新チェックをスキップする
-# （src/main/updater.ts の isPortable を参照）。
+# Windows x64 用インストーラー（自動更新対応）。
 win:
   target:
     - target: nsis
@@ -71,3 +69,14 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: DMX Controller
+
+# Developer ID 署名・公証を行わないため、更新は DMG の再取得で行う。
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  artifactName: DMX-Controller-${version}-${arch}.${ext}
+  icon: public/DMX-Controller_icon.png
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false

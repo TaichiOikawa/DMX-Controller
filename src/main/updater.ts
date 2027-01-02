@@ -9,6 +9,7 @@
  *
  * 対象外（何もしない）:
  *  - 開発中（!app.isPackaged）
+ *  - macOS 版（Developer ID 署名なし）
  *  - ポータブル版 exe（electron-builder の portable target は差分更新に非対応）
  */
 
@@ -49,7 +50,7 @@ function isPortable(): boolean {
 
 /** 自動更新が動作する構成か。 */
 function isSupported(): boolean {
-  return app.isPackaged && !isPortable();
+  return app.isPackaged && process.platform !== 'darwin' && !isPortable();
 }
 
 /** ダイアログの共通オプション（親ウィンドウがあればモーダルにする）。 */
@@ -131,8 +132,8 @@ export async function checkForUpdatesManually(): Promise<void> {
       buttons: ['リリースページを開く', '閉じる'],
       defaultId: 0,
       cancelId: 1,
-      message: isPortable()
-        ? 'ポータブル版は自動更新に対応していません'
+      message: app.isPackaged
+        ? 'この配布形式では自動更新に対応していません'
         : '開発ビルドでは自動更新を行いません',
       detail: `現在のバージョンは ${app.getVersion()} です。最新版は手動で取得してください。`,
     });

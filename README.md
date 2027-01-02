@@ -20,7 +20,7 @@ DMX Controller は、DMX512 対応の照明機器を制御するためのデス�
 
 - **出力チャンネル**: 1 ユニバース / 512ch、各チャンネル 0–255
 - **出力方式**: Art-Net、USB-DMX（Open DMX USB / Raspberry Pi Pico W）
-- **主な対象 OS**: Windows
+- **配布対象 OS**: Windows x64、macOS（Apple Silicon / Intel）
 - **プロジェクト形式**: `.dmxproj`
 
 ![DMX Controller の画面](docs/manual-images/overview.jpg)
@@ -187,22 +187,18 @@ pnpm build
 | `dist-electron/main.js`     | Electron Main プロセス（ESM） |
 | `dist-electron/preload.cjs` | Preload（CommonJS）           |
 
-### Windows 配布パッケージの作成
+### 配布パッケージの作成
 
-```sh
-# 展開済みアプリを作成して動作確認
-pnpm build
-pnpm exec electron-builder --dir
+- Windows では `pnpm dist:win` で x64 用 NSIS インストーラーを作成します。
+- macOS では `pnpm dist:mac` で Apple Silicon 用（arm64）と Intel 用（x64）の DMG を作成します。
 
-# NSIS インストーラーを作成
-pnpm build
-pnpm exec electron-builder --win
-```
+成果物は `release/` に生成されます。Mac 版はアドホック署名のみで Apple の公証を受けていないため、初回起動時に警告が出ることがあります。更新時は Releases から対応する DMG を再取得してください。
 
-成果物は `release/` に生成されます。Windows 向けパッケージは Windows 上で作成してください。
+### GitHub Actions でのリリース
 
-> [!NOTE]
-> 現在、`package.json` の `pack` / `dist*` スクリプトは内部で `yarn build` を呼び出します。pnpm のみでビルドする場合は、上記の `pnpm build` と `pnpm exec electron-builder` を使用してください。
+1. Actions の Release を手動実行すると、両 OS の検証とビルドを行い、Artifacts に保存します。タグを指定して手動実行しても公開されません。
+2. 公開時は `package.json` の version を更新してコミットし、同じバージョンに `v` を付けたタグを push します。
+3. 両 OS の検証とビルドが成功すると、Windows のインストーラーと更新ファイル、Mac の DMG 2 種をまとめて GitHub Releases に公開します。プレリリース版は GitHub 上でもプレリリースになります。
 
 ## アーキテクチャ
 

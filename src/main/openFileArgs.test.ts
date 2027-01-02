@@ -6,9 +6,10 @@ const cwd = path.resolve("work");
 
 describe("projectPathFromArgv", () => {
   it("パッケージ版は argv[0]（exe）の次から見る", () => {
-    const argv = ["C:/Apps/DMX Controller.exe", "C:/shows/live.dmxproj"];
+    const file = path.resolve("shows", "live.dmxproj");
+    const argv = ["C:/Apps/DMX Controller.exe", file];
     expect(projectPathFromArgv(argv, cwd, true)).toBe(
-      path.resolve("C:/shows/live.dmxproj"),
+      file,
     );
   });
 

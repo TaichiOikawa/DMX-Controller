@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { allocDmxFrame, encodeDmxLightingPacket, writeDmxFrame } from './openDmx';
+import { describe, it, expect, vi } from 'vitest';
+import { OpenDmxDriver, type DmxSerialPort, allocDmxFrame, encodeDmxLightingPacket, writeDmxFrame } from './openDmx';
 import { UNIVERSE_SIZE } from '../shared/types';
 
 describe('writeDmxFrame', () => {
@@ -80,4 +80,25 @@ describe('encodeDmxLightingPacket', () => {
     expect(packet).toHaveLength(6 + 3);
     expect(packet[packet.length - 1]).toBe(0x01 ^ 0x03 ^ 0x00 ^ 0xa5 ^ 0x5a ^ 0xff);
   });
+});
+
+it('keeps port B sending when A fails late', async () => {
+  let reject!: (error: Error) => void;
+  const pending = new Promise<DmxSerialPort>((_, fail) => { reject = fail; });
+  const port: DmxSerialPort = {
+    isOpen: true, set: vi.fn(), on: vi.fn(), removeAllListeners: vi.fn(),
+    write: vi.fn(), drain: vi.fn(), close: vi.fn(cb => cb?.()),
+  };
+  const driver = new OpenDmxDriver({
+    onStatus: vi.fn(), openPort: path => path === 'A' ? pending : Promise.resolve(port),
+  });
+  driver.apply({ enabled: true, portPath: 'A', kind: 'pico' });
+  await Promise.resolve();
+  driver.apply({ enabled: true, portPath: 'B', kind: 'pico' });
+  await vi.waitFor(() => expect(port.write).toHaveBeenCalled());
+  reject(new Error('disconnected'));
+  await Promise.resolve();
+  expect(driver.getStatus()).toMatchObject({ state: 'open', portPath: 'B' });
+  expect(port.close).not.toHaveBeenCalled();
+  await driver.stop();
 });

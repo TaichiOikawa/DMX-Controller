@@ -115,7 +115,7 @@ export interface OpenDmxSettings {
 export interface ProjectSettings {
   /** 当面 1 */
   universeCount: number;
-  /** リリース時の戻りフェード（デフォルト 0 = 即時 / §11-①） */
+  /** 旧形式の互換用。現在の手動上書き解除は常に即時。 */
   releaseFadeMs: number;
 }
 
@@ -247,7 +247,7 @@ export interface TimelinePoint {
   id: string;
   /** 音声内の位置 */
   timecodeMs: number;
-  /** 指定すればそのグループのみ GO / 省略で全グループ一斉（§11-③） */
+  /** 旧形式の互換用。GO の位置は cueId またはマスター列で決まる。 */
   groupId?: string;
   /**
    * 紐づく CUE の id。指定すると跨いだとき**その CUE へ goTo**（頭出し）する。

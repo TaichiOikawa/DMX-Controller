@@ -416,3 +416,9 @@ describe('normalizeTimeline points (壊れた GO ポイントの防御)', () => 
     expect(p.shows[0].timeline?.points[0].id).toBeTruthy();
   });
 });
+
+it('rejects unrelated JSON and future versions before migration but accepts legacy groups', () => {
+  expect(() => deserializeProject('{"other":true}')).toThrow();
+  expect(() => deserializeProject(JSON.stringify({ ...createDefaultProject(), version: 99 }))).toThrow();
+  expect(deserializeProject('{"shows":[{"id":"s","groups":[]}]}').shows[0].sequence).toEqual([]);
+});

@@ -4,6 +4,7 @@
  */
 
 import { Plus, Trash2 } from 'lucide-react';
+import { useDmxStore } from '../../store';
 import type { AudioOutputDevice } from './useAudioOutputDevices';
 
 interface MixerHeaderProps {
@@ -49,6 +50,7 @@ export function MixerHeader({
   onDevice,
   disabled,
 }: MixerHeaderProps) {
+  const error = useDmxStore(s => s.sinkErrors[deviceId]);
   return (
     <div className="flex h-full w-full flex-col justify-center gap-1 px-1.5 py-1">
       <div className="flex items-center justify-between gap-1">
@@ -116,9 +118,10 @@ export function MixerHeader({
         disabled={disabled}
         onChange={(e) => onDevice(e.target.value)}
         className="h-5 w-full min-w-0 truncate rounded bg-neutral-800 px-1 text-[10px] text-neutral-300 outline-none ring-1 ring-neutral-700 focus:ring-sky-500 disabled:opacity-40"
-        title="出力デバイス"
+        title={error ? '出力停止 ' + error : '出力デバイス'}
       >
-        {devices.map((d) => (
+        {error && <option value={deviceId}>⚠ 出力停止（切替失敗）</option>}
+        {devices.filter(d => !error || d.deviceId !== deviceId).map((d) => (
           <option key={d.deviceId || 'default'} value={d.deviceId}>
             {d.label}
           </option>

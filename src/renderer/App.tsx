@@ -218,6 +218,8 @@ export default function App() {
       );
     };
     const onKey = (e: KeyboardEvent) => {
+      const { prefsOpen, showImport, missingFiles } = useDmxStore.getState();
+      if (prefsOpen || showImport || missingFiles) return;
       // Ctrl/Cmd+S は上書き保存。入力欄でもブラウザの保存を抑止して実行する。
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();

@@ -1,9 +1,9 @@
 /**
  * タイムルーラー（ms 専用）。0〜durationMs を目盛りで描画し、クリック/ドラッグでシークする。
- * リファレンスの TimeRulerGeneric を、絶対配置コンテンツ前提・非仮想化に簡素化して移植。
+ * リファレンスの TimeRulerGeneric を、絶対配置コンテンツ前提・表示範囲の前後のみ描画。
  */
 
-import { useRef } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import { formatTimecode, timeToPx, type TimeScale } from './utils';
 
 interface StepConfig {
@@ -34,8 +34,27 @@ export function TimeRuler({ durationMs, scale, onSeek, playing }: TimeRulerProps
   const ref = useRef<HTMLDivElement>(null);
   const { majorStep, minorStep } = getStepConfig(scale.zoom);
 
+  const [range, setRange] = useState({ left: 0, right: 0 });
+  useEffect(() => {
+    const viewport = ref.current?.closest('[data-timeline-scroll]');
+    if (!viewport) return;
+    const update = () => setRange({
+      left: viewport.scrollLeft,
+      right: viewport.scrollLeft + viewport.clientWidth,
+    });
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener('scroll', update);
+    };
+  }, []);
+  const stepPx = timeToPx(minorStep, scale);
+  const first = Math.max(0, Math.floor((range.left - 120) / stepPx)) * minorStep;
+  const last = Math.min(durationMs, Math.ceil((range.right + 120) / stepPx) * minorStep);
   const marks: { time: number; major: boolean }[] = [];
-  for (let t = 0; t <= durationMs; t += minorStep) {
+  for (let t = first; t <= last; t += minorStep) {
     marks.push({ time: t, major: t % majorStep === 0 });
   }
 

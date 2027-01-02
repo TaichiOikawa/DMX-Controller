@@ -178,6 +178,8 @@ function savePanelLayout(layout: PanelLayout): void {
 
 interface DmxState {
   faders: number[];
+  liveFaderCount: number;
+  sinkErrors: Record<string, string>;
   output: number[];
   busking: boolean[];
   artnet: ArtnetSettings;
@@ -372,11 +374,16 @@ function durationForProject(
   const show = project.shows.find((s) => s.id === activeShowId);
   const points = show?.timeline?.points ?? [];
   const max = points.reduce((m, p) => Math.max(m, p.timecodeMs), 0);
-  // GO 点の最後 +10s、音声長、既定 60s のうち最大を再生上限とする。
-  return Math.max(DEFAULT_DURATION_MS, max + 10_000, audioDurationMs);
+  let end = Math.max(DEFAULT_DURATION_MS, max + 10_000, audioDurationMs);
+  for (const track of show?.timeline?.audioTracks ?? []) {
+    for (const clip of track.clips) end = Math.max(end, clip.startMs + clip.durationMs);
+  }
+  return end;
 }
 
 export const useDmxStore = create<DmxState>((set, get) => ({
+  liveFaderCount: 0,
+  sinkErrors: {},
   faders: new Array(UNIVERSE_SIZE).fill(0),
   output: new Array(UNIVERSE_SIZE).fill(0),
   busking: new Array(UNIVERSE_SIZE).fill(false),
@@ -527,12 +534,12 @@ export const useDmxStore = create<DmxState>((set, get) => ({
         : (project.shows[0]?.id ?? null);
 
       // EDIT × CUE 選択中は、フェーダー表示の真実は選択 CUE 値（syncFadersToCue 由来）。
-      // ここで project.faders(=faderLive) を採用すると、別 CUE 編集で残った faderLive へ
+      // ここで project.faders を採用すると、別 CUE 編集で残った faderLive へ
       // 非選択 ch が飛ぶ（編集中ブロードキャスト毎に他フェーダーが動く）。CUE から作り直す。
       const editValues = editingFaderValues(s, project);
       const faders = editValues
         ? fadersFromCue(editValues, s.faders, s.busking)
-        : project.faders.slice();
+        : s.project ? s.faders : project.faders.slice();
 
       // Project から参照が消えた音源の読込状態・波形を落とす（Project を跨いだ無限成長防止）。
       const referencedAudio = new Set<string>();
@@ -575,7 +582,27 @@ export const useDmxStore = create<DmxState>((set, get) => ({
 
   setEngineState: (state) => {
     const prevShowId = get().activeShowId;
+    const changed = prevShowId !== state.activeShowId;
+    if (changed) {
+      stopClock();
+      if (audioPlaying) {
+        stopAllSources();
+        stopAudioRaf();
+        sendZeroLevels();
+      }
+      startOffsetSec = 0;
+    }
+    const s = get();
+    const live = state.liveFaders.slice();
+    for (const ch of pendingFaderRequests.keys()) live[ch] = s.faders[ch];
     set({
+      liveFaderCount: state.liveFaderCount,
+      ...(state.mode === 'show' || (!state.editingActionId && (state.playback?.mainIndex ?? -1) < 0)
+        ? { faders: live } : {}),
+      ...(changed ? { transport: {
+        playing: false, playheadMs: 0,
+        durationMs: s.project ? durationForProject(s.project, state.activeShowId, s.audioDurationMs) : DEFAULT_DURATION_MS,
+      } } : {}),
       measuredHz: state.measuredHz,
       // 出力設定は Project ではなくアプリ設定の持ち物。engine state が唯一の反映経路。
       artnet: state.artnet,
@@ -742,11 +769,11 @@ export const useDmxStore = create<DmxState>((set, get) => ({
     const next = s.transport.playheadMs + deltaMs;
     if (next >= s.transport.durationMs) {
       stopClock();
-      window.dmx.reportAudioPlayhead(s.transport.durationMs);
+      window.dmx.reportAudioPlayhead(s.transport.durationMs, s.activeShowId);
       set({ transport: { ...s.transport, playheadMs: s.transport.durationMs, playing: false } });
       return;
     }
-    window.dmx.reportAudioPlayhead(next);
+    window.dmx.reportAudioPlayhead(next, s.activeShowId);
     set({ transport: { ...s.transport, playheadMs: next } });
   },
 
@@ -802,12 +829,12 @@ export const useDmxStore = create<DmxState>((set, get) => ({
       stopAllSources();
       startOffsetSec = dur / 1000;
       stopAudioRaf();
-      window.dmx.reportAudioPlayhead(dur);
+      window.dmx.reportAudioPlayhead(dur, s.activeShowId);
       sendZeroLevels();
       set({ transport: { ...s.transport, playheadMs: dur, playing: false } });
       return;
     }
-    window.dmx.reportAudioPlayhead(absMs);
+    window.dmx.reportAudioPlayhead(absMs, s.activeShowId);
     set({ transport: { ...s.transport, playheadMs: absMs } });
   },
 
@@ -1077,14 +1104,21 @@ function ensureBus(deviceId: string): OutputBus {
   const existing = buses.get(deviceId);
   if (existing) return existing;
   const ctx = new AudioContext();
-  // 既定以外はデバイスへ直結（MediaStream 経由のレート不整合＝速度ズレを避ける要）。
-  if (deviceId !== '') {
-    const sinkable = ctx as unknown as { setSinkId?: (id: string) => Promise<void> };
-    void sinkable.setSinkId?.(deviceId).catch(() => {});
-  }
   const masterGain = ctx.createGain();
   masterGain.gain.value = 1;
-  masterGain.connect(ctx.destination);
+  // 指定先が確定するまで既定デバイスに音を流さない。
+  if (!deviceId) masterGain.connect(ctx.destination);
+  else {
+    void Promise.resolve().then(async () => {
+      await (ctx as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId(deviceId);
+      if (buses.get(deviceId)?.ctx !== ctx) return;
+      masterGain.connect(ctx.destination);
+      useDmxStore.setState(s => ({ sinkErrors: { ...s.sinkErrors, [deviceId]: '' } }));
+    }).catch(error => {
+      if (buses.get(deviceId)?.ctx !== ctx) return;
+      useDmxStore.setState(s => ({ sinkErrors: { ...s.sinkErrors, [deviceId]: String(error) } }));
+    });
+  }
 
   // メーターバス。無音(0)で destination へも繋ぎ、解析が確実にレンダリングされるようにする。
   const meterBus = ctx.createGain();
@@ -1175,7 +1209,7 @@ function currentPositionMs(): number {
 /**
  * 1 つのバッファを clipStartSec（タイムライン上の開始秒）で、指定バス上の gain へ鳴らす
  * ソースを生成・開始する。playheadSec が既にクリップ末尾を過ぎていれば生成しない（null）。
- * when はそのバス自身のクロック（bus.startCtxTime）基準で算出する。
+ * 予約時点のバス時刻に、現在の再生位置からの残り時間を加える。
  */
 function scheduleSource(
   buffer: AudioBuffer | null,
@@ -1190,17 +1224,8 @@ function scheduleSource(
   const node = bus.ctx.createBufferSource();
   node.buffer = buffer;
   node.connect(gain);
-  let when: number;
-  let offset: number;
-  if (playheadSec <= clipStartSec) {
-    when = bus.startCtxTime + (clipStartSec - playheadSec);
-    offset = 0;
-  } else {
-    when = bus.startCtxTime;
-    offset = playheadSec - clipStartSec;
-  }
-  if (when < bus.ctx.currentTime) when = bus.ctx.currentTime;
-  node.start(when, offset);
+  const when = bus.ctx.currentTime + Math.max(0, clipStartSec - playheadSec);
+  node.start(when, Math.max(0, playheadSec - clipStartSec));
   return node;
 }
 
@@ -1368,11 +1393,25 @@ function reconcileShowAudio(
   tracks: AudioTrack[],
   main: { volume: number; muted: boolean; solo: boolean; outputDeviceId?: string },
 ): void {
+  const previous = currentTracks;
   currentTracks = tracks;
   currentMainProps = main;
   const hasClips = tracks.some((t) => t.clips.length > 0);
   // グラフ未生成かつクリップも無い Show では AudioContext を作らない（無音 GO のみのとき）。
   if (hasClips || buses.size > 0) applyTrackGains();
+  if (hasClips && !audioPlaying && useDmxStore.getState().transport.playing) {
+    stopClock();
+    scheduleAll(useDmxStore.getState().transport.playheadMs / 1000);
+    startAudioRaf();
+  } else if (audioPlaying) {
+    for (const track of tracks) {
+      const old = previous.find(t => t.id === track.id);
+      // デバイス変更時は applyTrackGains が既に再予約している。
+      if (old && (old.outputDeviceId ?? '') !== (track.outputDeviceId ?? '')) continue;
+      const entry = trackGainEntries.get(track.id);
+      if (entry && JSON.stringify(old?.clips) !== JSON.stringify(track.clips)) rescheduleTrack(track, entry);
+    }
+  }
   if (hasClips) {
     for (const t of tracks) for (const c of t.clips) decodeClipFile(c.filePath);
   }
@@ -1416,6 +1455,12 @@ function decodeClipFile(filePath: string): void {
           clipBuffers.set(filePath, buf);
           decodingFiles.delete(filePath);
           setFileStatus(filePath, 'ready');
+          if (audioPlaying) {
+            for (const track of currentTracks) {
+              const entry = trackGainEntries.get(track.id);
+              if (entry && track.clips.some(c => c.filePath === filePath)) rescheduleTrack(track, entry);
+            }
+          }
           schedulePeaks(filePath, buf); // 波形は同じバッファから作る（再デコードしない）。
         })
         .catch(() => {

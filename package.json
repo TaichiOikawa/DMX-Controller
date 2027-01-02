@@ -1,7 +1,7 @@
 {
   "name": "dmx-controller",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "packageManager": "pnpm@11.25.0",
   "description": "DMX/Art-Net 照明コントローラー",
   "author": "TaichiOikawa",

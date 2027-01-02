@@ -37,8 +37,9 @@ export function MissingFilesModal() {
 
   // ライブ project から各行の現在パスと解決状態を導出する。
   const rows = missing.map((m) => {
-    const currentPath = project?.shows.find((s) => s.id === m.showId)?.audio
-      ?.filePath;
+    const show = project?.shows.find((s) => s.id === m.showId);
+    const currentPath = m.clipId === undefined ? show?.audio?.filePath :
+      show?.timeline?.audioTracks?.flatMap(t => t.clips).find(c => c.id === m.clipId)?.filePath;
     return {
       ...m,
       currentPath,
@@ -94,7 +95,7 @@ export function MissingFilesModal() {
           <ul className="space-y-1.5">
             {rows.map((r) => (
               <li
-                key={r.showId}
+                key={JSON.stringify([r.showId, r.clipId])}
                 className="flex items-center gap-2 rounded bg-neutral-800/60 px-2.5 py-2"
               >
                 <span
@@ -120,7 +121,7 @@ export function MissingFilesModal() {
                 </div>
                 {!r.resolved && (
                   <button
-                    onClick={() => window.dmx.pickShowAudio(r.showId)}
+                    onClick={() => window.dmx.pickShowAudio(r.showId, r.clipId)}
                     className="shrink-0 rounded bg-neutral-700 px-2 py-1 text-[11px] text-neutral-100 hover:bg-neutral-600"
                   >
                     選択…

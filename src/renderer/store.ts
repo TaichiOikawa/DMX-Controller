@@ -3,7 +3,7 @@
  *
  * エンジンが「単一の真実」なので、ここは UI ミラー:
  *   - faders: フェーダー位置（楽観的に即時反映 + エンジンへ送信）
- *   - busking: SHOW モードのライブ上書き中 ch（purple ハイライト。エンジン由来＋楽観更新）
+ *   - busking: ライブ上書き中 ch（purple ハイライト。エンジン由来＋楽観更新）
  *   - output: エンジンの実出力（可視化用）
  *   - project: Show/マスター列/Action 構造（編集対象、エンジンから受信）
  *   - playback / editingActionId: 再生・Action 編集選択の状態（エンジンから受信）
@@ -15,6 +15,7 @@ import { cueAt } from '../engine/playback';
 import type {
   DirtyState,
   EngineStateSnapshot,
+  FaderChange,
   MissingFile,
   OpenDmxStatus,
   PlaybackStatus,
@@ -124,8 +125,6 @@ export interface PanelLayout {
   sidebarWidth: number;
   /** 中央（CUE/Timeline・Action 大）と フェーダーバンク の縦分割比。 */
   centerRatio: number;
-  /** セットリスト表示時の 左(セットリスト) と 右(CUE/Timeline) の横分割比。 */
-  setlistRatio: number;
   /** 出力モニターのバー高さ（px）。 */
   meterHeight: number;
 }
@@ -136,7 +135,6 @@ const PANEL_LAYOUT_KEY = 'dmx.panelLayout';
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   sidebarWidth: 240,
   centerRatio: 0.4,
-  setlistRatio: 0.5,
   meterHeight: 64,
 };
 
@@ -144,7 +142,6 @@ export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
 const PANEL_LAYOUT_RANGE: Record<keyof PanelLayout, [number, number]> = {
   sidebarWidth: [160, 640],
   centerRatio: [0.15, 0.85],
-  setlistRatio: [0.2, 0.8],
   meterHeight: [32, 320],
 };
 
@@ -199,7 +196,7 @@ interface DmxState {
    * モード切替・再起動時にこの値から復元する。Show 未読込時は使わない。
    */
   panelCollapse: PanelCollapsePrefs;
-  /** Action フェードボタンの取り込み時間（ms・UI のみ）。 */
+  /** Action のフェード時間（ms・UI のみ）。 */
   actionFadeMs: number;
   /** 左サイド（Project/Show ツリー）を折りたたんでいるか（UI のみ）。 */
   sidebarCollapsed: boolean;
@@ -218,16 +215,10 @@ interface DmxState {
   playback: PlaybackStatus | null;
   activeShowId: string | null;
   selectedShowId: string | null;
-  /** 読込中（アクティブ）のセットリスト id（未読込は null・非永続）。読込中は中央パネルを切替。 */
-  activeSetlistId: string | null;
-  /** サイドバーで選択中のセットリスト id（編集フォーカス・非永続）。 */
-  selectedSetlistId: string | null;
-  /** アクティブセットリストの現在エントリ index（未開始は -1・非永続）。 */
-  setlistIndex: number;
-  /** マスター GO で loadShow 済みだが音声準備待ちの showId（準備完了で再生開始・非永続）。 */
-  pendingPlayShowId: string | null;
   /** EDIT モードで編集対象に選択中の Action id（未選択は null）。フェーダーがこの look を編集。 */
   editingActionId: string | null;
+  activeActionId: string | null;
+  actionChannels: number[];
   transport: TransportState;
   /** 読込中音声の長さ（ms）。Timeline の再生上限に反映（0=未読込）。 */
   audioDurationMs: number;
@@ -257,6 +248,7 @@ interface DmxState {
   canRedo: boolean;
 
   setFader: (ch: number, value: number) => void;
+  applyFaderChanges: (changes: FaderChange[]) => void;
   setOutput: (frame: number[]) => void;
   setArtnet: (settings: ArtnetSettings) => void;
   setOpenDmx: (settings: OpenDmxSettings) => void;
@@ -270,7 +262,7 @@ interface DmxState {
    * Show 読込中は永続化済みの EDIT/SHOW 別状態から、未読込時は大表示レイアウトへ。
    */
   applyPanelLayoutForContext: () => void;
-  /** Action フェード取り込み時間（ms）を設定する。 */
+  /** Action のフェード時間（ms）を設定する。 */
   setActionFadeMs: (ms: number) => void;
   /** 左サイドバーの折りたたみを切り替える。 */
   toggleSidebarCollapsed: () => void;
@@ -289,35 +281,11 @@ interface DmxState {
   setProject: (project: Project) => void;
   setEngineState: (state: EngineStateSnapshot) => void;
   selectShow: (showId: string) => void;
-  /** サイドバーでセットリストを選択する（編集フォーカス）。 */
-  selectSetlist: (setlistId: string | null) => void;
-  /** セットリストを読込む（中央パネルをセットリスト表示へ切替・頭出し前）。 */
-  loadSetlist: (setlistId: string) => void;
-  /** セットリストを解放する（子 Show もアンロードし中央を戻す）。 */
-  unloadSetlist: () => void;
-  /** マスター GO: 次のエントリの Show をロードし、その Timeline を頭から再生する。末尾は no-op。 */
-  setlistGo: () => void;
-  /** 任意エントリへジャンプして再生（行クリック）。 */
-  setlistGoTo: (index: number) => void;
-  /** 頭出し前（未開始）へ戻す。読込は維持。 */
-  setlistReset: () => void;
-  /** オペレーター GO：セットリスト読込中は次エントリへ、それ以外は CUE を進める。 */
-  operatorGo: () => void;
-  /** オペレーター BACK：セットリスト読込中は前エントリへ、それ以外は CUE を戻す。 */
-  operatorBack: () => void;
   /**
    * Action を適用する（キーボード/リモート/UI 共通）。
-   * SHOW × Show 読込中は発火（actionDown）、それ以外は programmer へ取り込み（captureAction）。
+   * 両モードで Action を有効化・切替・解除する。
    */
   applyAction: (actionId: string, fadeMs: number) => void;
-  /** マスター GO 後、対象 Show の音声準備が整ったら Timeline を頭から再生する（私用・冪等）。 */
-  resolvePendingPlay: () => void;
-  /**
-   * 指定 Show のメイン音声を先読み（ファイル読込 + デコード）してキャッシュする。
-   * セットリストで次に GO される Show を事前に用意し、GO 時のロード待ち（先頭の欠落）を無くす。
-   * 既にキャッシュ済み/先読み中なら何もしない（冪等・非再生）。
-   */
-  prefetchShowAudio: (showId: string) => void;
   setMode: (mode: EngineMode) => void;
   setMasterLevel: (level: number) => void;
   setBlackout: (on: boolean) => void;
@@ -347,8 +315,6 @@ interface DmxState {
   advancePlayhead: (deltaMs: number) => void;
   /**
    * アクティブ Show のメイン音声を追従ロードする（Web Audio のクロック源になる）。
-   * 先読み済み（mainBufferCache ヒット）や同一ファイルなら IPC もデコードもせず即座に
-   * 準備完了とし、そのまま resolvePendingPlay まで進むため GO のラグが出ない。
    * activeShowId / project が変わったら呼ぶ（冪等）。
    */
   syncMainAudio: () => void;
@@ -365,6 +331,8 @@ interface DmxState {
 
 export const FADERS_PER_BANK = 32;
 export const BANK_COUNT = UNIVERSE_SIZE / FADERS_PER_BANK; // 16
+let nextFaderRequestId = 0;
+const pendingFaderRequests = new Map<number, number>();
 
 const DEFAULT_DURATION_MS = 60_000;
 
@@ -383,6 +351,17 @@ function fadersFromCue(
     faders[ch] = v !== undefined ? v : busking[ch] ? current[ch] : 0;
   }
   return faders;
+}
+
+function editingFaderValues(state: DmxState, project = state.project): Record<number, number> | null {
+  if (state.mode !== 'edit' || !project) return null;
+  if (state.editingActionId) {
+    return project.actions.find((a) => a.id === state.editingActionId)?.steps[0]?.values ?? null;
+  }
+  const show = project.shows.find((sh) => sh.id === state.activeShowId);
+  const main = state.playback?.mainIndex ?? -1;
+  if (!show || main < 0) return null;
+  return cueAt(show.sequence, { main, sub: state.playback?.subIndex ?? 0 })?.values ?? null;
 }
 
 function durationForProject(
@@ -424,11 +403,9 @@ export const useDmxStore = create<DmxState>((set, get) => ({
   playback: null,
   activeShowId: null,
   selectedShowId: null,
-  activeSetlistId: null,
-  selectedSetlistId: null,
-  setlistIndex: -1,
-  pendingPlayShowId: null,
   editingActionId: null,
+  activeActionId: null,
+  actionChannels: [],
   transport: { playing: false, playheadMs: 0, durationMs: DEFAULT_DURATION_MS },
   audioDurationMs: 0,
   mainAudioFilePath: null,
@@ -445,7 +422,9 @@ export const useDmxStore = create<DmxState>((set, get) => ({
     set((s) => {
       const faders = s.faders.slice();
       faders[ch] = value;
-      window.dmx.setFader(ch, value);
+      const requestId = ++nextFaderRequestId;
+      pendingFaderRequests.set(ch, requestId);
+      window.dmx.setFader(ch, value, requestId);
       // SHOW モードかつ show 読込中のみ楽観的に busking 表示。EDIT は CUE への書き込みが
       // engineState/project 経由で反映されるため楽観更新しない。解放中(未読込)は busking 無し。
       if (s.mode !== 'show' || s.activeShowId === null) return { faders };
@@ -455,6 +434,28 @@ export const useDmxStore = create<DmxState>((set, get) => ({
         busking[ch] = true;
       }
       return { faders, busking };
+    }),
+
+  applyFaderChanges: (changes) =>
+    set((s) => {
+      let faders = s.faders;
+      let busking = s.busking;
+      const editValues = changes.some((change) => change.reset) ? editingFaderValues(s) : null;
+      for (const { ch, value, busking: active, requestId, reset } of changes) {
+        // 操作中に、直前のドラッグ位置や別ウィンドウの変更でつまみを巻き戻さない。
+        if (pendingFaderRequests.get(ch) !== requestId) continue;
+        pendingFaderRequests.delete(ch);
+        const nextValue = reset ? editValues?.[ch] ?? value : value;
+        if (faders[ch] !== nextValue) {
+          if (faders === s.faders) faders = s.faders.slice();
+          faders[ch] = nextValue;
+        }
+        if (busking[ch] !== active) {
+          if (busking === s.busking) busking = s.busking.slice();
+          busking[ch] = active;
+        }
+      }
+      return faders === s.faders && busking === s.busking ? s : { faders, busking };
     }),
 
   setOutput: (frame) => set({ output: frame }),
@@ -528,29 +529,10 @@ export const useDmxStore = create<DmxState>((set, get) => ({
       // EDIT × CUE 選択中は、フェーダー表示の真実は選択 CUE 値（syncFadersToCue 由来）。
       // ここで project.faders(=faderLive) を採用すると、別 CUE 編集で残った faderLive へ
       // 非選択 ch が飛ぶ（編集中ブロードキャスト毎に他フェーダーが動く）。CUE から作り直す。
-      const activeShow = project.shows.find((sh) => sh.id === s.activeShowId) ?? null;
-      const mainIndex = s.playback?.mainIndex ?? -1;
-      const subIndex = s.playback?.subIndex ?? 0;
-      const selectedCue =
-        s.mode === 'edit' && activeShow && mainIndex >= 0
-          ? cueAt(activeShow.sequence, { main: mainIndex, sub: subIndex })
-          : null;
-      // EDIT × Action 編集中は、フェーダー表示の真実は編集中 Action の look（step0）。
-      const editingAction =
-        s.mode === 'edit' && s.editingActionId
-          ? (project.actions.find((a) => a.id === s.editingActionId) ?? null)
-          : null;
-      const editValues = editingAction?.steps[0]?.values ?? null;
+      const editValues = editingFaderValues(s, project);
       const faders = editValues
         ? fadersFromCue(editValues, s.faders, s.busking)
-        : selectedCue
-          ? fadersFromCue(selectedCue.values, s.faders, s.busking)
-          : project.faders.slice();
-
-      // アクティブ/選択中のセットリストが削除された（or 別 Project 読込）なら選択を落とす。
-      const activeSetlistExists = project.setlists?.some((sl) => sl.id === s.activeSetlistId) ?? false;
-      const selectedSetlistExists =
-        project.setlists?.some((sl) => sl.id === s.selectedSetlistId) ?? false;
+        : project.faders.slice();
 
       // Project から参照が消えた音源の読込状態・波形を落とす（Project を跨いだ無限成長防止）。
       const referencedAudio = new Set<string>();
@@ -579,10 +561,6 @@ export const useDmxStore = create<DmxState>((set, get) => ({
         audioFileStatus,
         waveformPeaks,
         selectedShowId,
-        selectedSetlistId: selectedSetlistExists ? s.selectedSetlistId : null,
-        ...(s.activeSetlistId && !activeSetlistExists
-          ? { activeSetlistId: null, setlistIndex: -1, pendingPlayShowId: null }
-          : null),
         transport: {
           ...s.transport,
           durationMs: durationForProject(project, s.activeShowId, s.audioDurationMs),
@@ -606,6 +584,8 @@ export const useDmxStore = create<DmxState>((set, get) => ({
       playback: state.playback,
       activeShowId: state.activeShowId,
       editingActionId: state.editingActionId,
+      activeActionId: state.activeActionId,
+      actionChannels: state.actionChannels,
       busking: state.busking,
       mode: state.mode,
       masterLevel: state.masterLevel,
@@ -615,101 +595,12 @@ export const useDmxStore = create<DmxState>((set, get) => ({
     });
     // アクティブ Show が変わったら追加トラック音源を切り替える。
     if (prevShowId !== state.activeShowId) get().syncShowAudio();
-    // メイン音声を新 Show へ追従させる。マスター GO の遅延再生（pendingPlayShowId）は
-    // syncMainAudio が「音声が鳴らせる状態になった時点」で resolvePendingPlay して解く。
-    // engine state は 50ms 間隔で届くため、必要なときだけ走らせる。
-    if (prevShowId !== state.activeShowId || get().pendingPlayShowId) get().syncMainAudio();
+    if (prevShowId !== state.activeShowId) get().syncMainAudio();
   },
 
   selectShow: (showId) => set({ selectedShowId: showId }),
 
-  selectSetlist: (setlistId) => set({ selectedSetlistId: setlistId }),
-
-  loadSetlist: (setlistId) => {
-    const s = get();
-    if (s.activeShowId) window.dmx.unloadShow();
-    s.transportStop();
-    set({ activeSetlistId: setlistId, setlistIndex: -1, pendingPlayShowId: null });
-    // 最初の GO 対象（先頭エントリ）を先読みし、1 回目の GO も即時再生にする。
-    const setlist = s.project?.setlists?.find((sl) => sl.id === setlistId);
-    const first = setlist?.entries[0];
-    if (first) get().prefetchShowAudio(first.showId);
-  },
-
-  unloadSetlist: () => {
-    const s = get();
-    if (s.activeShowId) window.dmx.unloadShow();
-    s.transportStop();
-    set({ activeSetlistId: null, setlistIndex: -1, pendingPlayShowId: null });
-  },
-
-  setlistGo: () => {
-    const s = get();
-    const setlist = s.project?.setlists?.find((sl) => sl.id === s.activeSetlistId);
-    if (!setlist) return;
-    const next = s.setlistIndex + 1;
-    if (next >= setlist.entries.length) return; // 末尾は no-op（手動のみ・ループなし）
-    get().setlistGoTo(next);
-  },
-
-  setlistGoTo: (index) => {
-    const s = get();
-    const setlist = s.project?.setlists?.find((sl) => sl.id === s.activeSetlistId);
-    if (!setlist) return;
-    if (index < 0 || index >= setlist.entries.length) return;
-    const showId = setlist.entries[index].showId;
-    if (s.mode !== 'show') s.setMode('show'); // 本番再生として SHOW モードへ
-    window.dmx.loadShow(showId); // エンジンでアクティブ化（setEngineState で戻る）
-    s.transportStop(); // playhead 0・跨ぎ基準リセット
-    set({ setlistIndex: index, pendingPlayShowId: showId });
-    // 対象自身の読込をここで開始する。engine state は 50ms 間隔で返るため、
-    // 未先読み（行クリックでの飛び先など）でもその往復ぶんだけ早く読み始められる。
-    get().prefetchShowAudio(showId);
-    // 次のエントリを先読みして、続く GO を（デコード待ちなく）即時再生にする。
-    const nextEntry = setlist.entries[index + 1];
-    if (nextEntry) get().prefetchShowAudio(nextEntry.showId);
-  },
-
-  setlistReset: () => {
-    get().transportStop();
-    set({ setlistIndex: -1, pendingPlayShowId: null });
-  },
-
-  operatorGo: () => {
-    const s = get();
-    if (s.activeSetlistId) s.setlistGo();
-    else window.dmx.go();
-  },
-
-  operatorBack: () => {
-    const s = get();
-    if (s.activeSetlistId) s.setlistGoTo(s.setlistIndex - 1);
-    else window.dmx.goBack();
-  },
-
-  applyAction: (actionId, fadeMs) => {
-    const s = get();
-    // SHOW × Show 読込時のみ発火、ほかは programmer（フェーダー）へキャプチャ（ActionCard と同じ）。
-    const triggerMode = s.mode === 'show' && s.activeShowId !== null;
-    if (triggerMode) window.dmx.actionDown(actionId, fadeMs);
-    else window.dmx.captureAction(actionId, fadeMs);
-  },
-
-  resolvePendingPlay: () => {
-    const s = get();
-    if (!s.pendingPlayShowId || s.pendingPlayShowId !== s.activeShowId) return;
-    set({ pendingPlayShowId: null });
-    s.transportSeek(0);
-    s.transportPlay();
-  },
-
-  prefetchShowAudio: (showId) => {
-    const s = get();
-    const fp = s.project?.shows.find((sh) => sh.id === showId)?.audio?.filePath;
-    if (!fp) return; // 音声なしの Show は先読み不要（無音 GO）。
-    // 済み/進行中は loadMainBuffer 側が弾く。欠損は GO 時の通常経路（再リンク）に委ねる。
-    void loadMainBuffer(fp);
-  },
+  applyAction: (actionId, fadeMs) => window.dmx.actionDown(actionId, fadeMs),
 
   setMode: (mode) =>
     set(() => {
@@ -734,9 +625,10 @@ export const useDmxStore = create<DmxState>((set, get) => ({
 
   releaseChannel: (ch) =>
     set((s) => {
+      pendingFaderRequests.delete(ch);
       window.dmx.releaseCapture([ch]);
       const faders = s.faders.slice();
-      faders[ch] = 0;
+      if (editingFaderValues(s)?.[ch] === undefined) faders[ch] = 0;
       const busking = s.busking.slice();
       busking[ch] = false;
       return { faders, busking };
@@ -746,7 +638,13 @@ export const useDmxStore = create<DmxState>((set, get) => ({
     set((s) => {
       window.dmx.releaseCapture();
       const faders = s.faders.slice();
-      for (let ch = 0; ch < faders.length; ch++) if (s.busking[ch]) faders[ch] = 0;
+      const editValues = editingFaderValues(s);
+      for (let ch = 0; ch < faders.length; ch++) {
+        if (s.busking[ch]) {
+          pendingFaderRequests.delete(ch);
+          if (editValues?.[ch] === undefined) faders[ch] = 0;
+        }
+      }
       return { faders, busking: new Array(faders.length).fill(false) };
     }),
 
@@ -758,6 +656,7 @@ export const useDmxStore = create<DmxState>((set, get) => ({
 
   deleteCueChannel: (cueId, ch) =>
     set((s) => {
+      pendingFaderRequests.delete(ch);
       window.dmx.deleteCueChannel(cueId, ch);
       const faders = s.faders.slice();
       faders[ch] = 0;
@@ -857,48 +756,34 @@ export const useDmxStore = create<DmxState>((set, get) => ({
     const show = s.project.shows.find((sh) => sh.id === s.activeShowId) ?? null;
     const filePath = show?.audio?.filePath ?? null;
 
-    if (filePath === s.mainAudioFilePath) {
-      // 進行中なら、その完了が resolvePendingPlay まで進める（ここで読み直さない）。
-      // engine state は 50ms ごとに届くため、このガードが無いと GO のたびに読み直しになる。
-      if (s.mainAudioStatus === 'loading') return;
-      // 用意済み（ready / 欠損で諦め / 音声なし）→ 待たずに解決する。
-      get().resolvePendingPlay();
-      return;
-    }
-    // 進行中の旧世代を無効化する（GO 連打・Show 切替の追い越し対策）。
+    if (filePath === s.mainAudioFilePath) return;
+    // 進行中の旧世代を無効化する（Show 切替の追い越し対策）。
     const token = ++mainLoadToken;
 
     if (filePath === null) {
       clearMainBuffer();
       set({ mainAudioFilePath: null, mainAudioStatus: 'idle' });
-      // マスター GO の遅延再生: メイン音声なしの Show はここで再生開始（クロック駆動）。
-      get().resolvePendingPlay();
       return;
     }
 
-    // 先読み済みならファイル読込もデコードも要らない。ここが GO のラグを消す本体で、
-    // setEngineState と同じ tick で node.start() まで到達する。
+    // キャッシュがあればファイルの再読込や再デコードを省ける。
     const cached = mainBufferCache.get(filePath);
     if (cached) {
       adoptMainBuffer(filePath, cached);
-      get().resolvePendingPlay();
       return;
     }
 
-    // 未先読み: 前曲が誤って鳴らないよう先に破棄してから読み込む。
+    // 前曲が誤って鳴らないよう先に破棄してから読み込む。
     clearMainBuffer();
     set({ mainAudioFilePath: filePath, mainAudioStatus: 'loading' });
     void loadMainBuffer(filePath).then((buf) => {
-      if (token !== mainLoadToken) return; // 追い越された（別の Show へ GO 済み）。
+      if (token !== mainLoadToken) return; // 追い越された（別の Show に切り替え済み）。
       if (!buf) {
         // ファイルが見つからない/読めない → 再リンクを促しつつ、無音で Show は進める。
         set({ mainAudioStatus: 'missing' });
-        get().resolvePendingPlay();
         return;
       }
       adoptMainBuffer(filePath, buf);
-      // マスター GO の遅延再生: メイン音声が整ったので再生開始。
-      get().resolvePendingPlay();
     });
   },
 
@@ -983,13 +868,12 @@ let mainBuffer: AudioBuffer | null = null;
 let mainGainEntry: { gain: GainNode; deviceId: string } | null = null;
 let mainSource: AudioBufferSourceNode | null = null;
 
-// メイン音声のデコード済みバッファを filePath 単位でキャッシュ（セットリスト先読み用）。
+// メイン音声のデコード済みバッファを filePath 単位でキャッシュ。
 // AudioBuffer は 1 曲で数十 MB になり得るため、直近数件だけ保持する（LRU 風）。
 const MAIN_BUFFER_CACHE_MAX = 3;
 const mainBufferCache = new Map<string, AudioBuffer>();
 /**
- * 読込＋デコード進行中の Promise（filePath 単位）。先読みと GO が同じ Promise に
- * 相乗りするため、GO が先読み中のファイルをもう一度読み直すことがない。
+ * 同じファイルの読込とデコードが進行中なら、その Promise を再利用する。
  * 失敗は reject させず null で解決する（呼び出し側は欠損として扱う）。
  */
 const mainLoads = new Map<string, Promise<AudioBuffer | null>>();

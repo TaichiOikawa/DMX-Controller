@@ -1,0 +1,48 @@
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="266" viewBox="0 0 560 266" role="img" aria-labelledby="title description">
+  <title id="title">Progression through the “Color Change” GROUP</title>
+  <desc id="description">Press GO to start CUE 1.1 (Warm). After 2 seconds, playback advances to CUE 1.2 (Cool) below, then returns to CUE 1.1 above after 2.5 seconds. Press GO from either child CUE to advance to End of Show.</desc>
+  <defs>
+    <marker id="automatic" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#0369a1"/>
+    </marker>
+    <marker id="manual" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect width="560" height="266" rx="12" fill="#fff"/>
+  <rect x="24" y="64" width="343" height="190" rx="10" fill="#f0f9ff" stroke="#7dd3fc"/>
+
+  <g font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="#0f172a">
+    <rect x="102" y="12" width="196" height="32" rx="6" fill="#f1f5f9" stroke="#94a3b8"/>
+    <text x="200" y="33">Before the GROUP</text>
+    <text x="195" y="87" font-weight="600">Color Change GROUP (LOOP enabled)</text>
+
+    <rect x="102" y="106" width="196" height="36" rx="6" fill="#ffedd5" stroke="#c2410c"/>
+    <text x="200" y="129">Child CUE 1.1: Warm</text>
+    <rect x="102" y="196" width="196" height="36" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="200" y="219">Child CUE 1.2: Cool</text>
+
+    <rect x="420" y="151" width="120" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8"/>
+    <text x="480" y="174" font-size="12">CUE 2: End of Show</text>
+  </g>
+
+  <g fill="none" stroke="#0369a1" stroke-width="2" marker-end="url(#automatic)">
+    <path d="M200 142 V196"/>
+    <path d="M102 214 H64 Q54 214 54 204 V134 Q54 124 64 124 H102"/>
+  </g>
+  <g fill="none" stroke="#475569" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#manual)">
+    <path d="M298 28 H328 V98 H274 V106"/>
+    <path d="M298 124 H388 V160 H420"/>
+    <path d="M298 214 H388 V178 H420"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13">
+    <text x="208" y="174" fill="#075985">After 2 seconds</text>
+    <text x="63" y="174" fill="#075985">After 2.5 seconds</text>
+    <text x="335" y="55" fill="#334155">GO</text>
+    <text x="396" y="145" fill="#334155">GO</text>
+    <text x="396" y="204" fill="#334155">GO</text>
+  </g>
+</svg>
+```

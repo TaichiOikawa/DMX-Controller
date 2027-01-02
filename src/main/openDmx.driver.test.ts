@@ -122,29 +122,29 @@ describe('OpenDmxDriver: 送出プロトコル', () => {
   });
 });
 
-describe('OpenDmxDriver: 送出プロトコル（Pico W / LCS）', () => {
-  it('BREAK を作らず、LCS の DMX 電文を 1 本書いて drain する', async () => {
+describe("OpenDmxDriver: 送出プロトコル（Pico W / DMX-Lighting）", () => {
+  it("BREAK を作らず、DMX-Lighting の DMX 電文を 1 本書いて drain する", async () => {
     const { driver, ports, openedKinds } = makeDriver();
     driver.setFrame(new Array(UNIVERSE_SIZE).fill(0));
-    driver.apply({ enabled: true, portPath: 'COM_PICO', kind: 'pico' });
+    driver.apply({ enabled: true, portPath: "COM_PICO", kind: "pico" });
     await wait(80);
     await driver.stop();
 
     const port = ports[0];
-    expect(openedKinds).toEqual(['pico']);
+    expect(openedKinds).toEqual(["pico"]);
     // DMX の物理層は Pico 側が作るので、ホストは制御線を触らない。
-    expect(port.calls).not.toContain('brk:on');
-    expect(port.calls).not.toContain('brk:off');
-    expect(port.calls.slice(0, 2)).toEqual(['write', 'drain']);
+    expect(port.calls).not.toContain("brk:on");
+    expect(port.calls).not.toContain("brk:off");
+    expect(port.calls.slice(0, 2)).toEqual(["write", "drain"]);
   });
 
-  it('SOF + type + 512ch 分の長さ(LE) で始まり、スタートコードは含めない', async () => {
+  it("SOF + type + 512ch 分の長さ(LE) で始まり、スタートコードは含めない", async () => {
     const channels = new Array(UNIVERSE_SIZE).fill(0);
     channels[0] = 0x11;
     channels[511] = 0x22;
     const { driver, ports } = makeDriver();
     driver.setFrame(channels);
-    driver.apply({ enabled: true, portPath: 'COM_PICO', kind: 'pico' });
+    driver.apply({ enabled: true, portPath: "COM_PICO", kind: "pico" });
     await wait(80);
     await driver.stop();
 
@@ -160,18 +160,18 @@ describe('OpenDmxDriver: 送出プロトコル（Pico W / LCS）', () => {
     );
   });
 
-  it('種別だけ変えても開き直す', async () => {
+  it("種別だけ変えても開き直す", async () => {
     const { driver, ports, openedKinds } = makeDriver();
-    driver.apply({ enabled: true, portPath: 'COM_FAKE', kind: 'opendmx' });
+    driver.apply({ enabled: true, portPath: "COM_FAKE", kind: "opendmx" });
     await wait(60);
-    driver.apply({ enabled: true, portPath: 'COM_FAKE', kind: 'pico' });
+    driver.apply({ enabled: true, portPath: "COM_FAKE", kind: "pico" });
     await wait(60);
     await driver.stop();
 
-    expect(openedKinds).toEqual(['opendmx', 'pico']);
+    expect(openedKinds).toEqual(["opendmx", "pico"]);
     expect(ports).toHaveLength(2);
     expect(ports[0].closed).toBe(true);
-    // 開き直した後は LCS 電文になっている。
+    // 開き直した後は DMX-Lighting 電文になっている。
     expect(ports[1].writes[0][0]).toBe(0xa5);
   });
 });

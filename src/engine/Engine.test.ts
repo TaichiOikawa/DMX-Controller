@@ -56,6 +56,35 @@ describe('Engine', () => {
     expect(frame[5]).toBe(42);
   });
 
+  it('publishes the same integer cue fade values to the UI, Art-Net and USB-DMX', () => {
+    let now = 0;
+    const send = vi.fn<(packet: Buffer) => void>();
+    const sendDmx = vi.fn<(frame: readonly number[]) => void>();
+    const onFrame = vi.fn<(frame: number[]) => void>();
+    const engine = new Engine({ send, sendDmx, artnet: artnetOn(), nowFn: () => now });
+    const project = createDefaultProject();
+    project.shows = [{
+      id: 'show',
+      name: 'Show',
+      sequence: [{ kind: 'cue', cue: { id: 'cue', fadeInMs: 1000, values: { 0: 1, 1: 201 } } }],
+    }];
+    engine.loadProject(project);
+    engine.loadShow('show');
+    engine.onFrame(onFrame);
+    engine.go();
+
+    now = 500;
+    engine.tick(now);
+    expect(onFrame.mock.lastCall?.[0].slice(0, 2)).toEqual([0, 100]);
+    expect(sendDmx.mock.lastCall?.[0].slice(0, 2)).toEqual([0, 100]);
+    expect([...send.mock.calls[0][0].subarray(18, 20)]).toEqual([0, 100]);
+
+    engine.setMasterLevel(128);
+    engine.tick(now);
+    expect(engine.getOutput().slice(0, 2)).toEqual([0, 50]);
+    expect([...send.mock.calls[1][0].subarray(18, 20)]).toEqual([0, 50]);
+  });
+
   it('scales output by the grand master and zeroes on blackout', () => {
     const engine = new Engine({ send: () => {} });
     engine.setFader(0, 200);

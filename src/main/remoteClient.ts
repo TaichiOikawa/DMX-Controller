@@ -53,7 +53,7 @@ export const REMOTE_CLIENT_HTML = /* html */ `<!DOCTYPE html>
   .to-show:active { filter: brightness(1.4); }
   /* Action 専用ビュー: Action 以外を隠し、ボタンを大きくする。 */
   .view-actions .card, .view-actions .row, .view-actions .master,
-  .view-actions #transport, .view-actions #setlist, .view-actions #showlist { display: none !important; }
+  .view-actions #transport, .view-actions #showlist { display: none !important; }
   .view-actions header .show { flex: 1; }
   .view-actions #actions { padding: 4px; }
   .view-actions .act-row { gap: 6px; margin-bottom: 10px; }
@@ -106,15 +106,16 @@ export const REMOTE_CLIENT_HTML = /* html */ `<!DOCTYPE html>
     border-radius: 0 10px 10px 0; background: #0369a1; color: #e0f2fe; }
   .act-row .main:active { filter: brightness(1.4); }
   .act-row .fade:active { filter: brightness(1.4); }
-  /* セットリスト */
-  .setlist { background: #171717; border-radius: 12px; padding: 8px; margin-bottom: 10px; }
-  .setlist .head { font-size: 11px; font-weight: 700; color: #a3a3a3; padding: 4px 6px 8px; }
-  .sl-item { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 8px;
+  .act-row.is-active .main { background: #047857; color: #ecfdf5; }
+  .act-row.is-active .fade { background: #065f46; color: #ecfdf5; }
+  /* Show 一覧 */
+  .show-list { background: #171717; border-radius: 12px; padding: 8px; margin-bottom: 10px; }
+  .show-list .head { font-size: 11px; font-weight: 700; color: #a3a3a3; padding: 4px 6px 8px; }
+  .show-item { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 8px;
     font-size: 15px; }
-  .sl-item .n { color: #737373; font-variant-numeric: tabular-nums; width: 20px; }
-  .sl-item.cur { background: #1e3a5f; color: #fff; font-weight: 700; }
-  .sl-item:active { background: #333; }
-  .sl-item .rel { margin-left: auto; font-size: 12px; color: #fca5a5; background: #3f3f46;
+  .show-item.cur { background: #1e3a5f; color: #fff; font-weight: 700; }
+  .show-item:active { background: #333; }
+  .show-item .rel { margin-left: auto; font-size: 12px; color: #fca5a5; background: #3f3f46;
     padding: 2px 10px; border-radius: 6px; }
 </style>
 </head>
@@ -174,12 +175,7 @@ export const REMOTE_CLIENT_HTML = /* html */ `<!DOCTYPE html>
       </div>
     </div>
 
-    <div id="setlist" class="setlist hidden">
-      <div class="head" id="slHead">セットリスト</div>
-      <div id="slItems"></div>
-    </div>
-
-    <div id="showlist" class="setlist hidden">
+    <div id="showlist" class="show-list hidden">
       <div class="head">SHOW 読み込み</div>
       <div id="showItems"></div>
     </div>
@@ -301,7 +297,7 @@ export const REMOTE_CLIENT_HTML = /* html */ `<!DOCTYPE html>
       else { play.classList.remove('on'); play.textContent = '▶ 再生'; }
     } else { tp.classList.add('hidden'); }
 
-    // Action（発火 / 取り込み）
+    // Action（有効化・切替・解除）
     var acts = document.getElementById('actions');
     if (s.actions && s.actions.length) {
       acts.classList.remove('hidden');
@@ -310,44 +306,29 @@ export const REMOTE_CLIENT_HTML = /* html */ `<!DOCTYPE html>
       var abox = document.getElementById('actItems');
       abox.innerHTML = '';
       s.actions.forEach(function (a) {
-        var row = document.createElement('div'); row.className = 'act-row';
+        var active = s.activeActionId === a.id;
+        var row = document.createElement('div'); row.className = 'act-row' + (active ? ' is-active' : '');
         var main = document.createElement('button'); main.className = 'main'; main.textContent = a.name;
         main.addEventListener('click', function () { send('action', { id: a.id, fade: false }); });
         var fade = document.createElement('button'); fade.className = 'fade'; fade.textContent = '↗ ' + fadeSec + 's';
+        main.disabled = fade.disabled = !!a.empty && !active;
+        main.setAttribute('aria-pressed', String(active));
+        fade.setAttribute('aria-pressed', String(active));
         fade.addEventListener('click', function () { send('action', { id: a.id, fade: true }); });
         row.appendChild(main); row.appendChild(fade); abox.appendChild(row);
       });
     } else { acts.classList.add('hidden'); }
 
-    // セットリスト
-    var sl = document.getElementById('setlist');
-    if (s.setlist) {
-      sl.classList.remove('hidden');
-      document.getElementById('slHead').textContent =
-        s.setlist.name + '  ' + (s.setlist.index < 0 ? '–' : s.setlist.index + 1) + ' / ' + s.setlist.total;
-      var box = document.getElementById('slItems');
-      box.innerHTML = '';
-      s.setlist.entries.forEach(function (e, i) {
-        var row = document.createElement('div');
-        row.className = 'sl-item' + (i === s.setlist.index ? ' cur' : '');
-        var n = document.createElement('span'); n.className = 'n'; n.textContent = (i + 1);
-        var name = document.createElement('span'); name.textContent = e.name;
-        row.appendChild(n); row.appendChild(name);
-        row.addEventListener('click', function () { send('setlistGoTo', { value: i }); });
-        box.appendChild(row);
-      });
-    } else { sl.classList.add('hidden'); }
-
-    // Show 読み込み（セットリスト読込中はマスター GO が制御するため隠す）
+    // Show 読み込み
     var showlist = document.getElementById('showlist');
-    if (!s.setlist && s.shows && s.shows.length) {
+    if (s.shows && s.shows.length) {
       showlist.classList.remove('hidden');
       var sbox = document.getElementById('showItems');
       sbox.innerHTML = '';
       s.shows.forEach(function (sh) {
         var active = sh.id === s.activeShowId;
         var row = document.createElement('div');
-        row.className = 'sl-item' + (active ? ' cur' : '');
+        row.className = 'show-item' + (active ? ' cur' : '');
         var name = document.createElement('span'); name.textContent = sh.name;
         row.appendChild(name);
         if (active) {

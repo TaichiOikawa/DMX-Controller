@@ -16,7 +16,7 @@
  * 追いつかない。そこで setFrame() は最新フレームを上書きするだけにし、
  * 送出ループは常に「最新の 1 枚」を出す（積み残しを作らない）。
  *
- * ■ kind='pico' — Raspberry Pi Pico W のネイティブ USB CDC（LCS Serial Protocol v1）
+ * ■ kind='pico' — Raspberry Pi Pico W のネイティブ USB CDC（DMX-Lighting Serial Protocol v1.0）
  *
  * こちらは DMX の物理層を Pico 側が作るので、ホストは BREAK も 250kbaud も要らない。
  * CDC の上に「SOF(A5 5A) + type + len(LE16) + payload + XOR」の電文を乗せて値を渡す。
@@ -53,11 +53,11 @@ const FTDI_VENDOR_ID = '0403';
 const PICO_VENDOR_ID = '2e8a';
 /** Pico のボーレート。CDC なので名目値で、実効速度には関係しない。 */
 const PICO_BAUD_RATE = 115_200;
-/** LCS 電文の先頭 2 バイト（SOF）。 */
-const LCS_SOF_0 = 0xa5;
-const LCS_SOF_1 = 0x5a;
-/** LCS 電文の type: DMX 値の書き込み（Host → Device）。 */
-const LCS_TYPE_DMX = 0x01;
+/** DMX-Lighting 電文の先頭 2 バイト（SOF）。 */
+const DMX_LIGHTING_SOF_0 = 0xa5;
+const DMX_LIGHTING_SOF_1 = 0x5a;
+/** DMX-Lighting 電文の type: DMX 値の書き込み（Host → Device）。 */
+const DMX_LIGHTING_TYPE_DMX = 0x01;
 
 /** serialport の SerialPort（型のみ。実体は動的 import）。 */
 type SerialPortClass = typeof import('serialport').SerialPort;
@@ -131,17 +131,17 @@ export function allocDmxFrame(): Buffer {
 }
 
 /**
- * LCS プロトコル（Pico W）の 1 電文を組み立てる。
+ * DMX-Lighting プロトコル（Pico W）の 1 電文を組み立てる。
  *
  *   A5 5A | type | len_lo | len_hi | payload(len) | cksum
  *
  * `len` はリトルエンディアンの 16bit、`cksum` は type 以降の全バイトの XOR（初期値 0）。
  * 長さで区切るのでバイトスタッフィングは不要（payload に 0xA5 が出てもよい）。
  */
-export function encodeLcsPacket(type: number, payload: Uint8Array): Buffer {
+export function encodeDmxLightingPacket(type: number, payload: Uint8Array): Buffer {
   const out = Buffer.allocUnsafe(6 + payload.length);
-  out[0] = LCS_SOF_0;
-  out[1] = LCS_SOF_1;
+  out[0] = DMX_LIGHTING_SOF_0;
+  out[1] = DMX_LIGHTING_SOF_1;
   out[2] = type;
   out[3] = payload.length & 0xff;
   out[4] = (payload.length >> 8) & 0xff;
@@ -399,7 +399,7 @@ export class OpenDmxDriver {
 
   /**
    * 最新フレームを 1 回送る。
-   * - pico   : LCS の DMX 電文（ch1..512 の実データ）を 1 本書くだけ。
+   * - pico   : DMX-Lighting の DMX 電文（ch1..512 の実データ）を 1 本書くだけ。
    * - opendmx: BREAK → MAB → スタートコード + 512ch。
    */
   private async writeFrame(port: DmxSerialPort): Promise<void> {
@@ -408,7 +408,7 @@ export class OpenDmxDriver {
 
     if (this.kind === 'pico') {
       // outgoing[0] はスタートコード。Pico へは ch1.. の実データだけを渡す。
-      await write(port, encodeLcsPacket(LCS_TYPE_DMX, this.outgoing.subarray(1)));
+      await write(port, encodeDmxLightingPacket(DMX_LIGHTING_TYPE_DMX, this.outgoing.subarray(1)));
       await drain(port);
       return;
     }

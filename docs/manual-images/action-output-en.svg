@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="232" viewBox="0 0 720 232" role="img" aria-labelledby="title description">
+  <title id="title">CUE Progression and Temporary Override with an Action</title>
+  <desc id="description">The upper row shows progression from CUE 1 through CUE 4. Pressing an Action partway through CUE 1 sets the CH 1 output to 180, which remains in effect as playback advances to CUE 2 and CUE 3. Pressing the same Action again partway through CUE 3 restores the CUE 3 value of 120.</desc>
+  <defs>
+    <marker id="cue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#475569"/>
+    </marker>
+    <marker id="action-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#0369a1"/>
+    </marker>
+  </defs>
+  <rect width="720" height="232" rx="12" fill="#fff"/>
+  <g fill="#f1f5f9" stroke="#94a3b8">
+    <rect x="20" y="45" width="124" height="60" rx="8"/>
+    <rect x="202" y="45" width="124" height="60" rx="8"/>
+    <rect x="384" y="45" width="124" height="60" rx="8"/>
+    <rect x="566" y="45" width="124" height="60" rx="8"/>
+  </g>
+  <g fill="none" stroke="#475569" stroke-width="2" marker-end="url(#cue-arrow)">
+    <path d="M144 75 H199"/>
+    <path d="M326 75 H381"/>
+    <path d="M508 75 H563"/>
+  </g>
+  <rect x="225" y="143" width="255" height="51" rx="8" fill="#e0f2fe" stroke="#38bdf8"/>
+  <g fill="none" stroke="#0369a1" stroke-width="2" marker-end="url(#action-arrow)">
+    <path d="M168 75 V168 H222"/>
+    <path d="M480 168 H533 V79"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle">
+    <g fill="#334155" font-size="14">
+      <text x="355" y="28">CUE Progression (CH 1 value set by each CUE)</text>
+      <text x="82" y="92">CH 1 = 80</text>
+      <text x="264" y="92">CH 1 = 100</text>
+      <text x="446" y="92">CH 1 = 120</text>
+      <text x="628" y="92">CH 1 = 150</text>
+    </g>
+    <g fill="#0f172a" font-size="17" font-weight="700">
+      <text x="82" y="69">CUE 1</text>
+      <text x="264" y="69">CUE 2</text>
+      <text x="446" y="69">CUE 3</text>
+      <text x="628" y="69">CUE 4</text>
+    </g>
+    <text x="352" y="164" fill="#075985" font-size="16" font-weight="700">Action override: “Work Lights”</text>
+    <text x="352" y="184" fill="#075985" font-size="14">CH 1 output = 180</text>
+    <text x="158" y="194" fill="#075985" font-size="13">Press Action</text>
+    <text x="609" y="140" fill="#075985" font-size="13">Press the same Action again</text>
+    <text x="609" y="160" fill="#075985" font-size="13">Output returns to 120</text>
+  </g>
+</svg>

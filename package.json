@@ -1,7 +1,7 @@
 {
   "name": "dmx-controller",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "DMX/Art-Net 照明コントローラー",
   "author": "TaichiOikawa",
   "repository": {
@@ -18,12 +18,12 @@
     "test:watch": "vitest",
     "lint": "eslint .",
     "preview": "vite preview",
-    "pack": "yarn build && electron-builder --dir",
-    "dist": "yarn build && electron-builder",
-    "dist:win": "yarn build && electron-builder --win",
-    "dist:mac": "yarn build && electron-builder --mac",
-    "dist:linux": "yarn build && electron-builder --linux",
-    "release": "yarn build && electron-builder --win --publish always"
+    "pack": "pnpm build && electron-builder --dir",
+    "dist": "pnpm build && electron-builder",
+    "dist:win": "pnpm build && electron-builder --win",
+    "dist:mac": "pnpm build && electron-builder --mac",
+    "dist:linux": "pnpm build && electron-builder --linux",
+    "release": "pnpm build && electron-builder --win --publish always"
   },
   "//dependencies": "配布物へ実体を同梱する必要があるものだけを置く。serialport はネイティブモジュール（.node）でバンドルできないため、electron-updater は実行時に app-update.yml を解決するためここ。Vite がバンドルする react 等は devDependencies に置き、electron-builder がパッケージから除外できるようにしている。",
   "dependencies": {

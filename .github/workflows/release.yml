@@ -1,88 +1,94 @@
-# タグ push でリリースをビルドし、GitHub Releases へ公開するワークフロー。
-#
-# 使い方:
-#   1. package.json の version を上げてコミットする
-#   2. `git tag v0.4.8 && git push origin main --tags`
-#   3. このワークフローが Windows 版をビルドし、GitHub Release を作成して
-#      インストーラ・latest.yml をアップロードする
-#
-# latest.yml がアップロードされることで、配布済みアプリの electron-updater が
-# 新バージョンを検出できるようになる（src/main/updater.ts）。
 name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
-  # 手動実行（タグを打たずにビルドだけ確認したい場合。publish はしない）。
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  # electron-builder が Release を作成・アップロードするために必要。
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    runs-on: windows-latest
-
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: macos-latest
+            platform: mac
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
-
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # タグ名（v0.4.8）と package.json の version（0.4.8）のズレは
-      # 更新フィードが壊れる原因になるため、ここで落とす。
-      - name: Verify tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Verify release version
+        if: github.event_name == 'push'
         shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG="$(node -p "require('./package.json').version")"
-          echo "tag=$TAG package.json=$PKG"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::タグ $GITHUB_REF_NAME と package.json の version ($PKG) が一致しません"
+          expected="v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            echo "::error::Expected tag $expected, got $GITHUB_REF_NAME"
             exit 1
           fi
 
-      - name: Typecheck
-        run: pnpm typecheck
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      - name: Package
+        run: pnpm exec electron-builder --${{ matrix.platform }} --publish never
 
-      - name: Lint
-        run: pnpm lint
+      - name: Check distribution files
+        shell: bash
+        run: |
+          set -e
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            ls release/*.exe release/*.exe.blockmap release/latest.yml
+          else
+            ls release/*-arm64.dmg release/*-x64.dmg
+          fi
 
-      - name: Test
-        run: pnpm test
-
-      - name: Build renderer / main
-        run: pnpm build
-
-      # タグ push のときだけ publish する。workflow_dispatch ではビルド確認のみ。
-      - name: Build and publish (tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: pnpm exec electron-builder --win --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build only (manual run)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: pnpm exec electron-builder --win --publish never
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: dmx-console-windows
+          name: distribution-${{ matrix.platform }}
+          if-no-files-found: error
+          compression-level: 0
           path: |
             release/*.exe
-            release/*.blockmap
+            release/*.exe.blockmap
             release/latest.yml
-          if-no-files-found: error
+            release/*.dmg
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: distribution-*
+          merge-multiple: true
+          path: release
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=(--verify-tag --generate-notes)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" release/*

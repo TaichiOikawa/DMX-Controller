@@ -36,6 +36,13 @@ export function serializeProject(project: Project): string {
 /** JSON 文字列を Project へ。壊れた入力は throw（呼び出し側で握る）。 */
 export function deserializeProject(text: string): Project {
   const raw = JSON.parse(text) as unknown;
+  if (!isObject(raw) || !Array.isArray(raw.shows) ||
+      (raw.version !== undefined && raw.version !== PROJECT_VERSION) ||
+      (raw.shows.length === 0 && (!Array.isArray(raw.faders) || !Array.isArray(raw.actions))) ||
+      !raw.shows.every(s => isObject(s) && typeof s.id === 'string' &&
+        (Array.isArray(s.sequence) || Array.isArray(s.groups)))) {
+    throw new Error('未対応のプロジェクト形式またはバージョンです');
+  }
   return migrateProject(raw);
 }
 

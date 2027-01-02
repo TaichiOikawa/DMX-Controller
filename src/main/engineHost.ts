@@ -9,6 +9,7 @@
  * - アプリ設定（Art-Net / OpenDMX / リモート）の読込・永続化（AppSettingsStore）
  */
 
+import { randomUUID } from 'node:crypto';
 import dgram from 'node:dgram';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -240,9 +241,10 @@ export class EngineHost {
    * 最新スナップショットだけを控えて期限で 1 回送る（中間状態は落として良い）。
    */
   private broadcastState(state: EngineStateSnapshot): void {
-    const now = Date.now();
+    const now = performance.now();
     const elapsed = now - this.lastStateBroadcastAt;
     if (elapsed >= EngineHost.STATE_BROADCAST_MIN_INTERVAL_MS) {
+      this.pendingState = null;
       this.lastStateBroadcastAt = now;
       this.broadcast(Evt.engineState, state);
       return;
@@ -254,7 +256,7 @@ export class EngineHost {
         if (!this.pendingState) return;
         const pending = this.pendingState;
         this.pendingState = null;
-        this.lastStateBroadcastAt = Date.now();
+        this.lastStateBroadcastAt = performance.now();
         this.broadcast(Evt.engineState, pending);
       }, EngineHost.STATE_BROADCAST_MIN_INTERVAL_MS - elapsed);
     }
@@ -266,8 +268,8 @@ export class EngineHost {
     if (this.dirtyCheckTimer !== null) {
       clearTimeout(this.dirtyCheckTimer);
       this.dirtyCheckTimer = null;
-      this.recomputeDirty();
     }
+    this.recomputeDirty();
     return this.dirty;
   }
 
@@ -339,6 +341,7 @@ export class EngineHost {
       clearTimeout(this.dirtyCheckTimer);
       this.dirtyCheckTimer = null;
     }
+    await this.pendingWrite;
     await this.openDmxDriver.stop();
     await this.remoteServer.close();
     // 遅延書き込み中のアプリ設定を取りこぼさない。
@@ -473,7 +476,7 @@ export class EngineHost {
     );
 
     // --- Timeline ---
-    ipcMain.on(Cmd.reportAudioPlayhead, (_e, ms: number) => this.engine.reportAudioPlayhead(ms));
+    ipcMain.on(Cmd.reportAudioPlayhead, (_e, ms: number, showId: string | null) => this.engine.reportAudioPlayhead(ms, showId));
     ipcMain.on(Cmd.timelineSeek, (_e, ms: number) => this.engine.timelineSeek(ms));
     ipcMain.on(Cmd.timelineStop, () => this.engine.timelineStop());
     ipcMain.on(Cmd.addTimelinePoint, (_e, showId: string, ms: number, cueId?: string) =>
@@ -490,7 +493,7 @@ export class EngineHost {
       (_e, showId: string, pointId: string, cueId: string | undefined) =>
         this.engine.setTimelinePointCue(showId, pointId, cueId),
     );
-    ipcMain.handle(Cmd.pickShowAudio, (_e, showId: string) => this.pickShowAudio(showId));
+    ipcMain.handle(Cmd.pickShowAudio, (_e, showId: string, clipId?: string) => this.pickShowAudio(showId, clipId));
     ipcMain.on(Cmd.clearShowAudio, (_e, showId: string) => this.engine.clearShowAudio(showId));
     ipcMain.on(
       Cmd.setMainAudioProps,
@@ -529,7 +532,9 @@ export class EngineHost {
 
     // --- 永続化 ---
     ipcMain.on(Cmd.newProject, () => {
-      this.engine.newProject();
+      if (this.engine.getState().mode !== 'edit' || !this.confirmDiscard()) return;
+      if (!this.engine.newProject()) return;
+      this.documentId++;
       this.currentFilePath = null;
       this.markClean();
     });
@@ -554,29 +559,72 @@ export class EngineHost {
     ipcMain.handle(Cmd.setRemoteEnabled, (_e, on: boolean) => this.remoteServer.setEnabled(on));
   }
 
-  /** 指定パスへ Project を書き出し、保存済み基準を更新する。 */
+  private documentId = 0;
+  private recoveryChecked = false;
+
+  async startupRecovery(): Promise<string | null> {
+    if (this.recoveryChecked) return null;
+    this.recoveryChecked = true;
+    const candidate = path.join(app.getPath('userData'), 'recovery.dmxproj');
+    return await this.offerRecovery(candidate, 0) ? candidate : null;
+  }
+
+  private async offerRecovery(candidate: string, newerThan: number): Promise<boolean> {
+    const stat = await fs.stat(candidate).catch(() => null);
+    if (!stat?.isFile() || stat.mtimeMs <= newerThan) return false;
+    return dialog.showMessageBoxSync({
+      type: 'question',
+      message: '自動バックアップから復元しますか？',
+      detail: [candidate, stat.mtime.toLocaleString(), '復元後は名前を付けて保存してください。'].join('\n'),
+      buttons: ['復元しない', '復元する'],
+      defaultId: 0,
+      cancelId: 0,
+    }) === 1;
+  }
+  private pendingWrite = Promise.resolve();
+
+  private confirmDiscard(): boolean {
+    return !this.isDirty() || dialog.showMessageBoxSync({
+      type: 'warning',
+      message: '未保存の変更を破棄しますか？',
+      buttons: ['キャンセル', '破棄'],
+      defaultId: 0,
+      cancelId: 0,
+    }) === 1;
+  }
+
   private async writeProject(filePath: string): Promise<SaveLoadResult> {
-    try {
-      // 配下の音声は相対パスで書き出す（ポータブル化）。メモリ上は絶対パスのまま。
-      const portable = toPortableProject(this.engine.getProject(), path.dirname(filePath));
-      await fs.writeFile(filePath, serializeProject(portable), 'utf-8');
+    const id = this.documentId;
+    const project = this.engine.getProject();
+    const wasUntitled = !this.currentFilePath;
+    const saved = serializeProject(project);
+    const data = serializeProject(toPortableProject(project, path.dirname(filePath)));
+    const task = this.pendingWrite.then(async () => {
+      await replaceFile(filePath, data);
+      if (id !== this.documentId) return;
       this.currentFilePath = filePath;
-      this.markClean();
-      // 保存済みより古い自動バックアップは誤復元のもとなので掃除する（失敗しても本保存は成功）。
-      void this.cleanupBackups(filePath);
-      return { ok: true, path: filePath };
+      this.lastSavedJson = saved;
+      this.dirty = saved !== serializeProject(this.engine.getProject());
+      this.emitDirty();
+      if (!this.dirty) await this.cleanupBackups(filePath, wasUntitled);
+    });
+    this.pendingWrite = task.catch(() => {});
+    try {
+      await task;
+      return { ok: id === this.documentId, path: filePath };
     } catch (e) {
       return { ok: false, error: String(e) };
     }
   }
 
   private async saveProject(): Promise<SaveLoadResult> {
+    const id = this.documentId;
     const res = await dialog.showSaveDialog({
       title: 'Project を保存',
       defaultPath: this.currentFilePath ?? 'project.dmxproj',
       filters: PROJECT_FILTERS,
     });
-    if (res.canceled || !res.filePath) return { ok: false };
+    if (id !== this.documentId || res.canceled || !res.filePath) return { ok: false };
     return this.writeProject(res.filePath);
   }
 
@@ -615,14 +663,27 @@ export class EngineHost {
     filePath: string,
   ): Promise<SaveLoadResult & { missingFiles?: MissingFile[] }> {
     try {
-      const text = await fs.readFile(filePath, 'utf-8');
-      this.adoptLegacyOutputSettings(text);
+      await this.pendingWrite;
+      const untitled = filePath === path.join(app.getPath('userData'), 'recovery.dmxproj');
+      const backup = filePath + '.bak';
+      const useBackup = !untitled && await this.offerRecovery(backup, (await fs.stat(filePath)).mtimeMs);
+      const text = await fs.readFile(useBackup ? backup : filePath, 'utf-8');
       const project = deserializeProject(text);
       // 相対パスで保存された音声を絶対パスへ戻す（以降のメモリ処理は絶対パス前提）。
       resolveProjectAudioPaths(project, path.dirname(filePath));
+      if (!this.confirmDiscard()) return { ok: false };
+      this.adoptLegacyOutputSettings(text);
+      this.documentId++;
       this.engine.loadProject(project);
-      this.currentFilePath = filePath;
-      this.markClean();
+      if (untitled || useBackup) {
+        this.currentFilePath = null;
+        this.lastSavedJson = '';
+        this.dirty = true;
+        this.emitDirty();
+      } else {
+        this.currentFilePath = filePath;
+        this.markClean();
+      }
       const missingFiles = await this.findMissingFiles();
       return { ok: true, path: filePath, missingFiles };
     } catch (e) {
@@ -657,12 +718,16 @@ export class EngineHost {
   private async findMissingFiles(): Promise<MissingFile[]> {
     const missing: MissingFile[] = [];
     for (const show of this.engine.getProject().shows) {
-      const filePath = show.audio?.filePath;
-      if (!filePath) continue;
-      try {
-        await fs.access(filePath);
-      } catch {
-        missing.push({ showId: show.id, showName: show.name, filePath });
+      const check = async (filePath: string, clipId?: string) => {
+        try {
+          await fs.access(filePath);
+        } catch {
+          missing.push({ showId: show.id, showName: show.name, filePath, clipId });
+        }
+      };
+      if (show.audio?.filePath) await check(show.audio.filePath);
+      for (const track of show.timeline?.audioTracks ?? []) {
+        for (const clip of track.clips) await check(clip.filePath, clip.id);
       }
     }
     return missing;
@@ -699,7 +764,7 @@ export class EngineHost {
     for (const m of missing) {
       const hit = byName.get(path.basename(m.filePath).toLowerCase());
       if (!hit) continue;
-      this.engine.setShowAudio(m.showId, path.join(dir, hit));
+      this.engine.setShowAudio(m.showId, path.join(dir, hit), m.clipId);
       resolved++;
     }
     return { ok: true, resolved };
@@ -768,11 +833,12 @@ export class EngineHost {
    * 正常保存後に自動バックアップの残骸を削除する（保存先の .bak と未保存用リカバリ）。
    * 未保存変更が再び生まれれば autosaveBackup が作り直す。存在しない等の失敗は無視。
    */
-  private async cleanupBackups(filePath: string): Promise<void> {
-    const targets = [`${filePath}.bak`, path.join(app.getPath('userData'), 'recovery.dmxproj')];
+  private async cleanupBackups(filePath: string, wasUntitled: boolean): Promise<void> {
+    const targets = [`${filePath}.bak`];
+    if (wasUntitled) targets.push(path.join(app.getPath('userData'), 'recovery.dmxproj'));
     for (const target of targets) {
       try {
-        await fs.unlink(target);
+        if (target !== filePath) await fs.unlink(target);
       } catch {
         // 無ければ何もしない。
       }
@@ -788,21 +854,27 @@ export class EngineHost {
     try {
       // 本保存と同様に、対象ファイル位置を基準に配下の音声を相対化する。
       const portable = toPortableProject(this.engine.getProject(), path.dirname(target));
-      await fs.writeFile(target, serializeProject(portable), 'utf-8');
+      const data = serializeProject(portable);
+      const id = this.documentId;
+      const task = this.pendingWrite.then(async () => {
+        if (id === this.documentId && this.isDirty()) await replaceFile(target, data);
+      });
+      this.pendingWrite = task.catch(() => {});
+      await task;
     } catch (e) {
       console.error('[autosave] failed:', e);
     }
   }
 
   /** 音声ファイルをダイアログで選び、Show に絶対パスを設定する。 */
-  private async pickShowAudio(showId: string): Promise<{ ok: boolean; path?: string }> {
+  private async pickShowAudio(showId: string, clipId?: string): Promise<{ ok: boolean; path?: string }> {
     const res = await dialog.showOpenDialog({
       title: '音声ファイルを選択',
       properties: ['openFile'],
       filters: AUDIO_FILTERS,
     });
     if (res.canceled || res.filePaths.length === 0) return { ok: false };
-    this.engine.setShowAudio(showId, res.filePaths[0]);
+    this.engine.setShowAudio(showId, res.filePaths[0], clipId);
     return { ok: true, path: res.filePaths[0] };
   }
 
@@ -852,7 +924,7 @@ export class EngineHost {
   }
 
   private forwardFrame(frame: number[]): void {
-    const now = Date.now();
+    const now = performance.now();
     if (now - this.lastFrameSentAt < FRAME_FORWARD_INTERVAL_MS) return;
     this.lastFrameSentAt = now;
     // frame は Engine が再利用するバッファなので、送る前にコピーする。
@@ -864,5 +936,15 @@ export class EngineHost {
       this.engine.setOpenDmxStatus(this.openDmxDriver.getStatus());
       this.broadcastState(this.engine.getState());
     }
+  }
+}
+
+async function replaceFile(filePath: string, data: string): Promise<void> {
+  const temp = path.join(path.dirname(filePath), randomUUID() + '.tmp');
+  try {
+    await fs.writeFile(temp, data, { flag: 'wx', mode: 0o600 });
+    await fs.rename(temp, filePath);
+  } finally {
+    await fs.unlink(temp).catch(() => {});
   }
 }

@@ -4,7 +4,7 @@
 #   1. package.json の version を上げてコミットする
 #   2. `git tag v0.4.8 && git push origin main --tags`
 #   3. このワークフローが Windows 版をビルドし、GitHub Release を作成して
-#      インストーラ・ポータブル exe・latest.yml をアップロードする
+#      インストーラ・latest.yml をアップロードする
 #
 # latest.yml がアップロードされることで、配布済みアプリの electron-updater が
 # 新バージョンを検出できるようになる（src/main/updater.ts）。
@@ -28,16 +28,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: yarn
-
-      - name: Enable Corepack (Yarn 4)
-        run: corepack enable
+          cache: pnpm
 
       - name: Install dependencies
-        run: yarn install --immutable
+        run: pnpm install --frozen-lockfile
 
       # タグ名（v0.4.8）と package.json の version（0.4.8）のズレは
       # 更新フィードが壊れる原因になるため、ここで落とす。
@@ -54,27 +53,27 @@ jobs:
           fi
 
       - name: Typecheck
-        run: yarn typecheck
+        run: pnpm typecheck
 
       - name: Lint
-        run: yarn lint
+        run: pnpm lint
 
       - name: Test
-        run: yarn test
+        run: pnpm test
 
       - name: Build renderer / main
-        run: yarn build
+        run: pnpm build
 
       # タグ push のときだけ publish する。workflow_dispatch ではビルド確認のみ。
       - name: Build and publish (tag)
         if: startsWith(github.ref, 'refs/tags/v')
-        run: yarn electron-builder --win --publish always
+        run: pnpm exec electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build only (manual run)
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: yarn electron-builder --win --publish never
+        run: pnpm exec electron-builder --win --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

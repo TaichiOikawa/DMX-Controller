@@ -92,7 +92,7 @@ async function confirmSaveBeforeExit(): Promise<boolean> {
     if (response === 2) return false; // キャンセル: そのまま開いておく
     if (response === 0) {
       const r = await host.saveActiveForClose();
-      if (!r.ok) return false; // 保存をキャンセル/失敗 → 終了しない
+      if (!r.ok || host.isDirty()) return false; // 保存をキャンセル/失敗 → 終了しない
     }
     allowClose = true;
     return true;
@@ -326,7 +326,7 @@ app.whenReady().then(() => {
   ipcMain.handle(Cmd.consumePendingOpenFile, () => {
     const p = pendingOpenPath;
     pendingOpenPath = null;
-    return p;
+    return p ?? host?.startupRecovery() ?? null;
   });
 
   host.start();

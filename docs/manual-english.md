@@ -6,7 +6,7 @@ DMX Controller lets you control lighting fixture DMX channels with faders and pl
 
 ## 1. Installation and Screen Overview
 
-To install the Windows version, run `DMX Controller Setup <version>.exe`, then launch DMX Controller. The portable version can be launched directly from the executable provided.
+To install the Windows version, run `DMX Controller Setup <version>.exe`, then launch DMX Controller.
 
 ![Screen before a Show is loaded. The project and Shows are on the left, Actions are in the center, and the faders and output monitor are at the bottom](manual-images/overview.jpg)
 
@@ -63,9 +63,13 @@ A **Project** is the file you save. A **Show** is a performance item, such as a 
 
 Projects created in older versions that used setlists can also be opened. Shows, CUEs, and Timelines are loaded; when you save the project in this version, the old setlist order is removed from the file.
 
+### Recovering a backup
+
+When a newer `.bak` file exists, opening the project displays its path and modification time. To check for an unsaved project's backup, launch the app without opening a file. After recovery, check the contents and use **Save As**.
+
 ### Importing a Show from Another Project
 
-Select **Load Show** on the left, then choose another project file and the Show you want to import. In **Load Show (Patch)**, check the channel assignments to match your fixture layout. You can change assignments channel by channel or shift them together using **Bulk Offset**. If multiple source channels are assigned to the same destination channel, the value from the later source channel overwrites the earlier one.
+Export the Show from the source project. Open the destination project, select **Load Show** on the left and choose the exported `.dmxshow` file. In **Load Show (Patch)**, check the channel assignments to match your fixture layout. You can change assignments channel by channel or shift them together using **Bulk Offset**. If multiple source channels are assigned to the same destination channel, the value from the later source channel overwrites the earlier one.
 
 ## 4. Creating CUEs
 
@@ -148,6 +152,10 @@ Click **Load** on the Show row on the left, then open the **CUE** tab. Use **EDI
 3. In the CUE tab, select the CUE you want to link, then return to the Timeline. Click the time ruler to move the red playhead and click **+ GO Point**. Use the GO point selector to change the target CUE. Select **Sequential (GO)** to advance to the next CUE when the point is reached.
 4. Click **Play** to check the audio and lighting timing. Click **Stop** to return to the beginning. Adjust each track’s volume, `M` (mute), `S` (solo), and output device. **Monitor** opens a volume meter in a separate window.
 5. Save the project. Audio files are referenced by the project, so copy them along if you move the project to another PC. If you save audio files in the project folder or one of its subfolders, you can move the folder while preserving its structure.
+
+A GO point at zero fires once when playback starts after Stop. Loading another Show stops playback and resets the position to zero. If the output device cannot be selected, tracks routed to it stay silent. Choose an available device in the mixer.
+
+Legacy `groups[]` entries run in order on one master sequence. With groups A and B, the first GO starts A even if the old `groupId` says B. To jump to B, assign its first CUE to the GO point. Manual overrides are temporary and release immediately. The saved `releaseFadeMs` field is retained for compatibility.
 
 ## 7. Running a Performance in SHOW Mode
 

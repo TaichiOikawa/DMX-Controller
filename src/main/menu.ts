@@ -56,7 +56,7 @@ export function buildAppMenu(win: BrowserWindow | null, state: MenuState): void 
     {
       label: 'ファイル',
       submenu: [
-        { label: '新規プロジェクト', accelerator: 'CmdOrCtrl+N', click: dispatch('file:new') },
+        { label: '新規プロジェクト', enabled: editable, accelerator: 'CmdOrCtrl+N', click: dispatch('file:new') },
         { label: '開く…', accelerator: 'CmdOrCtrl+O', click: dispatch('file:open') },
         { type: 'separator' },
         { label: '上書き保存', accelerator: 'CmdOrCtrl+S', click: dispatch('file:save') },

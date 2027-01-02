@@ -272,6 +272,7 @@ export class OpenDmxDriver {
     // 種別はシリアルの開き方そのものが変わるので、変更されたら開き直す。
     const kind: DmxDeviceKind = settings.kind === 'pico' ? 'pico' : 'opendmx';
     if (enabled === this.enabled && portPath === this.portPath && kind === this.kind) return;
+    this.generation++;
     this.enabled = enabled;
     this.portPath = portPath;
     this.kind = kind;
@@ -292,6 +293,7 @@ export class OpenDmxDriver {
 
   /** 終了時に呼ぶ。以降の再接続は行わない。 */
   async stop(): Promise<void> {
+    this.generation++;
     this.disposed = true;
     this.enabled = false;
     this.clearReconnect();
@@ -300,8 +302,12 @@ export class OpenDmxDriver {
 
   // ===== 接続管理 =====
 
+  private generation = 0;
+
   private async reopen(): Promise<void> {
+    const generation = ++this.generation;
     await this.closePort();
+    if (generation !== this.generation) return;
     if (this.disposed || !this.enabled || !this.portPath) return;
 
     const target = this.portPath;
@@ -312,12 +318,13 @@ export class OpenDmxDriver {
     try {
       port = await this.openPort(target, kind);
     } catch (e) {
+      if (generation !== this.generation) return;
       this.failAndScheduleReconnect(target, `ポートを開けませんでした: ${errorMessage(e)}`);
       return;
     }
 
     // オープン完了までに設定が変わっていたら、開いたポートは捨てる。
-    if (this.disposed || !this.enabled || this.portPath !== target || this.kind !== kind) {
+    if (generation !== this.generation || this.disposed || !this.enabled || this.portPath !== target || this.kind !== kind) {
       port.close(() => {});
       return;
     }
@@ -379,7 +386,7 @@ export class OpenDmxDriver {
     this.looping = true;
     try {
       while (!this.disposed && this.enabled && this.port === port && port.isOpen) {
-        const startedAt = Date.now();
+        const startedAt = performance.now();
         try {
           await this.writeFrame(port);
         } catch (e) {
@@ -389,7 +396,7 @@ export class OpenDmxDriver {
           return;
         }
         this.recordSent(startedAt);
-        const elapsed = Date.now() - startedAt;
+        const elapsed = performance.now() - startedAt;
         if (elapsed < MIN_FRAME_INTERVAL_MS) await delay(MIN_FRAME_INTERVAL_MS - elapsed);
       }
     } finally {

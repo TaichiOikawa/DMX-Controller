@@ -2,17 +2,11 @@
  * プロジェクトのファイル操作（新規/開く/保存）。
  *
  * ProjectBar のボタンとアプリメニューの双方から呼べるよう、未保存確認やエラー表示を
- * ここに一元化する。store の dirty 状態は呼び出し時に getState() で参照する。
+ * ここに一元化する。破棄確認は main が文書交換直前に行う。
  */
 
 import type { MissingFile } from '../shared/ipc';
 import { useDmxStore } from './store';
-
-/** 未保存確認の共通文言（「開く」ダイアログ経由 / 関連付け経由の双方で使う）。 */
-function confirmDiscardWhenDirty(): boolean {
-  const { dirty } = useDmxStore.getState();
-  return !dirty || window.confirm('未保存の変更があります。プロジェクトを開きますか？');
-}
 
 /**
  * Project 読込後の共通処理。失敗を通知し、参照ファイル（音声）の欠損があれば
@@ -30,14 +24,11 @@ function afterLoadProject(r: { ok: boolean; error?: string; missingFiles?: Missi
 
 /** 新規プロジェクト（未保存なら確認）。 */
 export function fileNewProject(): void {
-  const { dirty } = useDmxStore.getState();
-  if (dirty && !window.confirm('未保存の変更があります。新規プロジェクトを作成しますか？')) return;
   window.dmx.newProject();
 }
 
 /** プロジェクトを開く（未保存なら確認）。 */
 export async function fileOpenProject(): Promise<void> {
-  if (!confirmDiscardWhenDirty()) return;
   afterLoadProject(await window.dmx.loadProject());
 }
 
@@ -48,7 +39,6 @@ export async function fileOpenProject(): Promise<void> {
 export async function fileOpenPendingProject(): Promise<void> {
   const filePath = await window.dmx.consumePendingOpenFile();
   if (!filePath) return;
-  if (!confirmDiscardWhenDirty()) return;
   afterLoadProject(await window.dmx.loadProjectFromPath(filePath));
 }
 

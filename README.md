@@ -142,7 +142,7 @@ Art-Net は UDP 6454 を使用します。USB-DMX は切断やオープン失敗
 
 ### 開発に必要なもの
 - Node.js 24.x
-- pnpm
+- pnpm 11.25.0
 
 ### リポジトリの取得と依存関係のインストール
 ```sh
@@ -202,7 +202,6 @@ pnpm exec electron-builder --win
 成果物は `release/` に生成されます。Windows 向けパッケージは Windows 上で作成してください。
 
 > [!NOTE]
-> 現在、`package.json` の `pack` / `dist*` スクリプトは内部で `yarn build` を呼び出します。pnpm のみでビルドする場合は、上記の `pnpm build` と `pnpm exec electron-builder` を使用してください。
 
 ## アーキテクチャ
 

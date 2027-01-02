@@ -202,8 +202,8 @@ const api: DmxBridge = {
   },
 
   // Timeline
-  reportAudioPlayhead(ms) {
-    ipcRenderer.send(Cmd.reportAudioPlayhead, ms);
+  reportAudioPlayhead(ms, showId) {
+    ipcRenderer.send(Cmd.reportAudioPlayhead, ms, showId);
   },
   timelineSeek(ms) {
     ipcRenderer.send(Cmd.timelineSeek, ms);
@@ -223,8 +223,8 @@ const api: DmxBridge = {
   setTimelinePointCue(showId, pointId, cueId) {
     ipcRenderer.send(Cmd.setTimelinePointCue, showId, pointId, cueId);
   },
-  pickShowAudio(showId) {
-    return ipcRenderer.invoke(Cmd.pickShowAudio, showId) as ReturnType<DmxBridge['pickShowAudio']>;
+  pickShowAudio(showId, clipId) {
+    return ipcRenderer.invoke(Cmd.pickShowAudio, showId, clipId) as ReturnType<DmxBridge['pickShowAudio']>;
   },
   clearShowAudio(showId) {
     ipcRenderer.send(Cmd.clearShowAudio, showId);

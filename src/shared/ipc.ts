@@ -377,6 +377,7 @@ export interface ShowFilePayload {
 
 /** Project 読込時に存在確認して見つからなかった参照ファイル（現状は Show の音声）。 */
 export interface MissingFile {
+  clipId?: string;
   /** 参照元 Show の id。 */
   showId: string;
   /** 参照元 Show の名前（表示用）。 */
@@ -443,6 +444,8 @@ export interface EngineStateSnapshot {
   activeShowId: string | null;
   /** 512: busking（SHOW モードのライブ上書き）中フラグ */
   busking: boolean[];
+  liveFaders: number[];
+  liveFaderCount: number;
   artnet: ArtnetSettings;
   /** OpenDMX 出力設定（Project 由来）。 */
   openDmx: OpenDmxSettings;
@@ -555,7 +558,7 @@ export interface DmxBridge {
   captureAction(actionId: string, fadeMs?: number): void;
 
   // Timeline（§5.5）
-  reportAudioPlayhead(ms: number): void;
+  reportAudioPlayhead(ms: number, showId: string | null): void;
   timelineSeek(ms: number): void;
   timelineStop(): void;
   addTimelinePoint(showId: string, timecodeMs: number, cueId?: string): void;
@@ -564,7 +567,7 @@ export interface DmxBridge {
   /** GO ポイントに紐づく CUE を設定/解除（undefined で順送りに戻す）。 */
   setTimelinePointCue(showId: string, pointId: string, cueId: string | undefined): void;
   /** 音声ファイルをダイアログで選び、Show に絶対パスを設定。 */
-  pickShowAudio(showId: string): Promise<{ ok: boolean; path?: string }>;
+  pickShowAudio(showId: string, clipId?: string): Promise<{ ok: boolean; path?: string }>;
   /** Show の音声を解除。 */
   clearShowAudio(showId: string): void;
   /** メイン音声の音量(0..1)/ミュート/ソロを更新。 */

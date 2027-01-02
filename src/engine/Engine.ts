@@ -127,7 +127,7 @@ export class Engine {
   };
 
   /** Timeline: 直近に受け取った playhead（ms）。跨ぎ判定の基準。 */
-  private lastPlayheadMs = 0;
+  private lastPlayheadMs = -1;
 
   /** Edit ドラッグ中の Project 通知を間引く trailing throttle タイマー。 */
   private projectNotifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -142,7 +142,7 @@ export class Engine {
   constructor(opts: EngineOptions) {
     this.send = opts.send;
     this.sendDmx = opts.sendDmx ?? null;
-    this.nowFn = opts.nowFn ?? (() => Date.now());
+    this.nowFn = opts.nowFn ?? (() => performance.now());
     this.setTimeoutFn = opts.setTimeoutFn ?? ((cb, ms) => setTimeout(cb, ms));
     this.clearTimeoutFn = opts.clearTimeoutFn ?? ((h) => clearTimeout(h));
     this.project = createDefaultProject();
@@ -194,10 +194,16 @@ export class Engine {
 
   loadProject(project: Project): void {
     this.activeAction = null;
+    this.activeShow = null;
+    this.runtime.activeShowId = null;
+    this.runtime.show = null;
+    this.runtime.editingActionId = null;
+    this.runtime.faderFade = null;
+    this.runtime.busking.fill(false);
+    this.timelineStop();
     this.project = project;
     this.runtime.faderLive = project.faders.slice();
     // 出力設定（Art-Net / OpenDMX）はアプリ設定側の持ち物なので Project 読込では触らない。
-    this.unloadShow();
     // 別ドキュメントを開いた／新規にしたら Undo 履歴はリセットする。
     this.undoStack = [];
     this.redoStack = [];
@@ -206,13 +212,13 @@ export class Engine {
     this.emitState();
   }
 
-  newProject(): void {
-    if (!this.editable) return;
+  newProject(): boolean {
+    if (!this.editable) return false;
     this.loadProject(createDefaultProject());
+    return true;
   }
 
   getProject(): Project {
-    this.project.faders = this.runtime.faderLive.slice();
     return this.project;
   }
 
@@ -254,7 +260,9 @@ export class Engine {
 
   /** 履歴から復元した Project を反映し、再生ランタイムを貼り直す。 */
   private restoreProject(json: string): void {
+    const selected = this.selectedCueId();
     this.project = deserializeProject(json);
+    this.runtime.faderFade = null;
     const activeActionId = this.activeAction?.id;
     if (activeActionId != null && !this.project.actions.some((a) => a.id === activeActionId)) {
       this.activeAction = null;
@@ -266,7 +274,7 @@ export class Engine {
       this.activeShow = this.project.shows.find((s) => s.id === showId) ?? null;
       if (this.activeShow && this.runtime.show) {
         this.runtime.show.controlled = footprintOf(flattenCues(this.activeShow.sequence));
-        this.clampPlayhead();
+        this.restoreSelection(selected, true);
       } else if (!this.activeShow) {
         this.runtime.show = null;
         this.runtime.activeShowId = null;
@@ -281,6 +289,7 @@ export class Engine {
 
   /** 操作モードを切り替える（'edit' / 'show'）。 */
   setMode(mode: EngineMode): void {
+    this.lastCoalesceAt = -Infinity;
     this.runtime.mode = mode;
     // SHOW へ切替時は自動送りタイマーを今から測り直す（EDIT 中の古い予定で即発火しないように）。
     if (mode === 'show') {
@@ -316,6 +325,10 @@ export class Engine {
   setFader(ch: number, value: number): FaderChange | undefined {
     if (!Number.isInteger(ch) || ch < 0 || ch >= UNIVERSE_SIZE) return;
     const v = clamp255(value);
+    if (this.editable && (this.runtime.editingActionId || (this.runtime.show?.mainIndex ?? -1) >= 0)) {
+      this.pushUndoCoalesced(500);
+      this.project.faders[ch] = v;
+    }
     this.runtime.faderLive[ch] = v;
 
     const show = this.runtime.show;
@@ -342,7 +355,6 @@ export class Engine {
     if (!show || !rt) return;
     const cue = cueAt(show.sequence, { main: rt.mainIndex, sub: rt.subIndex });
     if (!cue) return;
-    this.pushUndoCoalesced(500); // フェーダー連続編集は1バーストに束ねる
     cue.values[ch] = v; // 現在 CUE に追加/上書き
     rt.controlled[ch] = true; // 新規 ch を show 制御下へ（層3 で出力・再選択時も保持）
     rt.tracked[ch] = v; // ライブ反映
@@ -360,7 +372,6 @@ export class Engine {
     const action = this.project.actions.find((a) => a.id === this.runtime.editingActionId);
     if (!action) return;
     if (action.steps.length === 0) action.steps.push({ values: {}, fadeInMs: 0, holdMs: 500 });
-    this.pushUndoCoalesced(500); // フェーダー連続編集は1バーストに束ねる
     const step = action.steps[0];
     if (v > 0 || ch in step.values) step.values[ch] = v;
     this.scheduleProjectNotify();
@@ -513,6 +524,8 @@ export class Engine {
   /** Show を読み込み、単一プレイヘッドのランタイムを構築する。 */
   loadShow(showId: string): void {
     const show = this.project.shows.find((s) => s.id === showId) ?? null;
+    if (this.activeShow === show) return;
+    this.timelineStop();
     this.activeShow = show;
     this.runtime.activeShowId = show?.id ?? null;
     if (show) {
@@ -526,6 +539,7 @@ export class Engine {
   }
 
   unloadShow(): void {
+    this.timelineStop();
     // 解放前の合成出力（グランドマスター適用前）をフェーダーへ取り込み、出力ジャンプを防ぐ。
     // resolveFrame は ch ごとに独立して書き込むため、出力先に faderLive を直接渡せる。
     resolveFrame(contextFromRuntime(this.runtime), this.runtime.faderLive);
@@ -533,7 +547,6 @@ export class Engine {
     this.activeShow = null;
     this.runtime.activeShowId = null;
     this.runtime.show = null;
-    this.notifyProject(); // faderLive→project.faders をレンダラへ反映（faders 同期）
     this.emitState();
   }
 
@@ -601,6 +614,7 @@ export class Engine {
     if (!rt || !show) return;
     const cue = cueAt(show.sequence, pos);
     if (!cue) return;
+    this.lastCoalesceAt = -Infinity;
     this.runtime.editingActionId = null;
     const target = computeTarget(currentTarget(rt), cue);
     startFade(rt, target, now, cue.fadeInMs, cue.delayMs ?? 0, cue.fadeOutMs ?? cue.fadeInMs);
@@ -816,6 +830,7 @@ export class Engine {
     if (!this.editable) return;
     const show = this.project.shows.find((s) => s.id === showId);
     if (!show) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
 
     const cue: Cue = { id: genId(), name: opts?.name, values: {}, fadeInMs: opts?.fadeInMs ?? 0 };
@@ -838,7 +853,7 @@ export class Engine {
       show.sequence.splice(main, 0, entry);
       pos = { main, sub: 0 };
     }
-    this.afterStructureChange(showId);
+    this.afterStructureChange(selected, showId);
 
     if (pos && this.activeShow?.id === showId && this.runtime.show) {
       this.goTo(pos.main, pos.sub);
@@ -850,9 +865,10 @@ export class Engine {
     if (!this.editable) return;
     const show = this.project.shows.find((s) => s.id === showId);
     if (!show) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     show.sequence.push(createGroupEntry(name ?? `Group ${show.sequence.length + 1}`));
-    this.afterStructureChange(showId);
+    this.afterStructureChange(selected, showId);
   }
 
   setGroupLoop(groupId: string, loop: boolean): void {
@@ -907,6 +923,7 @@ export class Engine {
         rt.tracked[ch] = 0;
         if (rt.fade) rt.fade.to[ch] = 0;
         this.runtime.faderLive[ch] = 0;
+        this.project.faders[ch] = 0;
         this.runtime.busking[ch] = false;
       }
     }
@@ -923,9 +940,10 @@ export class Engine {
       e.kind === 'cue' ? e.cue.id === entryId : e.group.id === entryId,
     );
     if (idx < 0) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     show.sequence.splice(idx, 1);
-    this.afterStructureChange(showId);
+    this.afterStructureChange(selected, showId);
   }
 
   deleteCueFromGroup(groupId: string, cueId: string): void {
@@ -934,9 +952,10 @@ export class Engine {
     if (!found) return;
     const idx = found.group.cues.findIndex((c) => c.id === cueId);
     if (idx < 0) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     found.group.cues.splice(idx, 1);
-    this.afterStructureChange(found.show.id);
+    this.afterStructureChange(selected, found.show.id);
   }
 
   /** マスター列のエントリを並べ替え。 */
@@ -944,22 +963,24 @@ export class Engine {
     if (!this.editable) return;
     const show = this.project.shows.find((s) => s.id === showId);
     if (!show) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     moveById(
       show.sequence,
       (e) => (e.kind === 'cue' ? e.cue.id : e.group.id) === entryId,
       toIndex,
     );
-    this.afterStructureChange(showId);
+    this.afterStructureChange(selected, showId);
   }
 
   moveCueInGroup(groupId: string, cueId: string, toIndex: number): void {
     if (!this.editable) return;
     const found = this.findGroup(groupId);
     if (!found) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     moveById(found.group.cues, (c) => c.id === cueId, toIndex);
-    this.afterStructureChange(found.show.id);
+    this.afterStructureChange(selected, found.show.id);
   }
 
   /** マスター列のエントリ（CUE / GROUP）を複製し、直後に挿入する。 */
@@ -971,6 +992,7 @@ export class Engine {
       e.kind === 'cue' ? e.cue.id === entryId : e.group.id === entryId,
     );
     if (idx < 0) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     const entry = show.sequence[idx];
     const clone: SequenceEntry =
@@ -978,7 +1000,7 @@ export class Engine {
         ? { kind: 'cue', cue: cloneCue(entry.cue) }
         : { kind: 'group', group: cloneGroup(entry.group) };
     show.sequence.splice(idx + 1, 0, clone);
-    this.afterStructureChange(showId);
+    this.afterStructureChange(selected, showId);
   }
 
   /** GROUP 内の子 CUE を複製し、直後に挿入する。 */
@@ -988,9 +1010,10 @@ export class Engine {
     if (!found) return;
     const idx = found.group.cues.findIndex((c) => c.id === cueId);
     if (idx < 0) return;
+    const selected = this.selectedCueId();
     this.pushUndo();
     found.group.cues.splice(idx + 1, 0, cloneCue(found.group.cues[idx]));
-    this.afterStructureChange(found.show.id);
+    this.afterStructureChange(selected, found.show.id);
   }
 
   // ===== コマンド: Action（§5.6） =====
@@ -1183,7 +1206,11 @@ export class Engine {
     }
     // 取り込みプレビューは黒から立ち上げてフェードを見せる（編集中で faders が既に
     // look 値でも即時にならないように）。fadeMs=0 の即時取り込みには影響しない。
+    if (this.editable) this.pushUndo();
     this.applyActionLook(action, fadeMs);
+    if (this.editable) {
+      for (const [key, value] of Object.entries(step.values)) this.project.faders[Number(key)] = value;
+    }
     this.notifyProject();
     this.emitState();
   }
@@ -1217,8 +1244,10 @@ export class Engine {
   overwriteAction(actionId: string): void {
     const action = this.project.actions.find((a) => a.id === actionId);
     if (!action) return;
+    const channels = this.liveFaderChannels();
+    if (!channels.length) return;
     this.pushUndo();
-    const values = this.faderValuesFor(this.liveFaderChannels());
+    const values = this.faderValuesFor(channels);
     if (action.steps.length > 0) action.steps[0].values = values;
     else action.steps.push({ values, fadeInMs: 0, holdMs: 500 });
     this.notifyProject();
@@ -1235,7 +1264,8 @@ export class Engine {
   // ===== コマンド: Timeline（§5.5・内部タイムコード） =====
 
   /** レンダラの再生位置（ms）。跨いだポイントで GO を発火。 */
-  reportAudioPlayhead(ms: number): void {
+  reportAudioPlayhead(ms: number, showId = this.runtime.activeShowId): void {
+    if (showId !== this.runtime.activeShowId) return;
     const show = this.activeShow;
     const timeline = show?.timeline;
     if (show && timeline && this.runtime.show) {
@@ -1258,7 +1288,7 @@ export class Engine {
 
   /** 停止。基準を先頭へ。 */
   timelineStop(): void {
-    this.lastPlayheadMs = 0;
+    this.lastPlayheadMs = -1;
   }
 
   addTimelinePoint(showId: string, timecodeMs: number, cueId?: string): void {
@@ -1324,9 +1354,17 @@ export class Engine {
    * 使うため、意図的に editable ゲートは掛けない。Undo には積む
    * （フォルダ一括再リンクの連続呼び出しは 1 スナップショットに束ねる）。
    */
-  setShowAudio(showId: string, filePath: string): void {
+  setShowAudio(showId: string, filePath: string, clipId?: string): void {
     const show = this.project.shows.find((s) => s.id === showId);
     if (!show) return;
+    if (clipId !== undefined) {
+      const clip = show.timeline?.audioTracks?.flatMap(t => t.clips).find(c => c.id === clipId);
+      if (!clip || clip.filePath === filePath) return;
+      this.pushUndoCoalesced(500);
+      clip.filePath = filePath;
+      this.notifyProject();
+      return;
+    }
     if (show.audio?.filePath === filePath) return; // 変更なし
     this.pushUndoCoalesced(500);
     show.audio = { ...show.audio, filePath };
@@ -1470,34 +1508,39 @@ export class Engine {
   // ===== 内部ヘルパ =====
 
   /** 構造変更後: 読込中 Show ならフットプリント再計算＋プレイヘッド補正し、Project 通知。 */
-  private afterStructureChange(showId: string): void {
+  private afterStructureChange(selected: string | undefined, showId: string): void {
     if (this.activeShow?.id === showId && this.runtime.show) {
       this.runtime.show.controlled = footprintOf(flattenCues(this.activeShow.sequence));
-      this.clampPlayhead();
+      this.restoreSelection(selected, false);
       this.emitState();
     }
     this.notifyProject();
   }
 
-  private clampPlayhead(): void {
-    const show = this.activeShow;
+  private selectedCueId(): string | undefined {
     const rt = this.runtime.show;
-    if (!show || !rt || rt.mainIndex < 0) return;
-    if (rt.mainIndex >= show.sequence.length) {
-      rt.mainIndex = show.sequence.length - 1;
-    }
-    if (rt.mainIndex < 0) {
-      rt.subIndex = 0;
-      return;
-    }
-    const entry = show.sequence[rt.mainIndex];
-    if (entry?.kind === 'group') {
-      if (rt.subIndex >= entry.group.cues.length) {
-        rt.subIndex = Math.max(0, entry.group.cues.length - 1);
+    if (!rt || !this.activeShow || rt.mainIndex < 0) return;
+    return cueAt(this.activeShow.sequence, { main: rt.mainIndex, sub: rt.subIndex })?.id;
+  }
+
+  private restoreSelection(id: string | undefined, rebuild: boolean): void {
+    const rt = this.runtime.show;
+    const show = this.activeShow;
+    if (!rt || !show || !id) return;
+    const pos = positionOfCue(show.sequence, id);
+    rt.mainIndex = pos?.main ?? -1;
+    rt.subIndex = pos?.sub ?? 0;
+    if (!pos || rebuild) {
+      rt.fade = null;
+      rt.tracked.fill(0);
+      if (pos) {
+        for (const cue of flattenCues(show.sequence)) {
+          for (const [ch, value] of Object.entries(cue.values)) rt.tracked[Number(ch)] = value;
+          if (cue.id === id) break;
+        }
       }
-    } else {
-      rt.subIndex = 0;
     }
+    this.scheduleFollow(this.nowFn());
   }
 
   private findGroupInShow(show: Show, groupId: string): Group | null {
@@ -1557,6 +1600,8 @@ export class Engine {
     return {
       activeShowId: this.runtime.activeShowId,
       busking: this.runtime.busking.slice(),
+      liveFaders: this.runtime.faderLive.slice(),
+      liveFaderCount: this.liveFaderChannels().length,
       artnet: { ...this.artnet },
       openDmx: { ...this.openDmx },
       openDmxStatus: { ...this.openDmxStatus },

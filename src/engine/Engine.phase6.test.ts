@@ -894,3 +894,92 @@ describe('Timeline auto-GO (§5.5, internal timecode)', () => {
     expect(engine.getState().playback?.mainIndex).toBe(0);
   });
 });
+
+describe('Project and live output isolation', () => {
+  it('holds the frame on unload but replaces it on project change', () => {
+    const { engine } = makeEngine();
+    engine.loadProject(projectWithSequence([cueEntry(cue('a', { 0: 200 }))]));
+    engine.loadShow('show1');
+    engine.go();
+    engine.tick(0);
+    engine.unloadShow();
+    engine.tick(1);
+    expect(engine.getOutput()[0]).toBe(200);
+    engine.loadShow('show1');
+    engine.go();
+    const next = createDefaultProject();
+    next.faders[0] = 12;
+    engine.loadProject(next);
+    engine.tick(2);
+    expect(engine.getProject().faders[0]).toBe(12);
+    expect(engine.getOutput()[0]).toBe(12);
+  });
+
+  it.each([0, 500])('restores output after edits during a %i ms fade', fade => {
+    const { engine } = makeEngine();
+    engine.loadProject(projectWithSequence([cueEntry(cue('a', { 0: 50 }, fade))]));
+    engine.loadShow('show1');
+    engine.go();
+    engine.tick(100);
+    engine.setFader(0, 200);
+    engine.undo();
+    engine.tick(101);
+    expect(engine.getOutput()[0]).toBe(50);
+    expect(engine.getProject().faders[0]).toBe(0);
+    engine.redo();
+    engine.tick(102);
+    expect(engine.getOutput()[0]).toBe(200);
+  });
+
+  it('preserves the selected ID across delete and move, then deselects on removal', () => {
+    const { engine } = makeEngine();
+    const b = cue('b', { 0: 20 });
+    engine.loadProject(projectWithSequence([cue('a', { 0: 10 }), b, cue('c', { 0: 30 })].map(cueEntry)));
+    engine.loadShow('show1');
+    engine.goTo(1, 0);
+    engine.deleteEntry('show1', 'a');
+    expect(engine.getState().playback?.mainIndex).toBe(0);
+    engine.moveEntry('show1', 'b', 1);
+    expect(engine.getState().playback?.mainIndex).toBe(1);
+    engine.tick(0);
+    expect(engine.getOutput()[0]).toBe(20);
+    engine.setFader(0, 44);
+    expect(b.values[0]).toBe(44);
+    engine.deleteEntry('show1', 'b');
+    expect(engine.getState().playback?.mainIndex).toBe(-1);
+  });
+
+  it('keeps SHOW edits temporary and rejects empty action captures and New', () => {
+    const { engine } = makeEngine();
+    const project = projectWithSequence([cueEntry(cue('a', { 0: 120 }))]);
+    project.actions = [actionButton({ 1: 180 })];
+    engine.loadProject(project);
+    engine.loadShow('show1');
+    engine.go();
+    const before = JSON.stringify(project);
+    engine.setMode('show');
+    expect(engine.newProject()).toBe(false);
+    expect(engine.getState().liveFaderCount).toBe(0);
+    engine.overwriteAction('act');
+    engine.setFader(0, 91);
+    expect(engine.getState().liveFaderCount).toBe(1);
+    expect(JSON.stringify(engine.getProject())).toBe(before);
+  });
+
+  it('fires zero once after Stop or Show change and ignores stale positions', () => {
+    const { engine } = makeEngine();
+    const p = projectWithSequence([cueEntry(cue('a', {})), cueEntry(cue('b', {}))]);
+    p.shows[0].timeline = { points: [{ id: 'pt', timecodeMs: 0, type: 'go' }] };
+    engine.loadProject(p);
+    engine.loadShow('show1');
+    engine.reportAudioPlayhead(31000, 'old');
+    expect(engine.getState().playback?.mainIndex).toBe(-1);
+    engine.reportAudioPlayhead(25);
+    engine.timelineSeek(0);
+    engine.reportAudioPlayhead(25);
+    expect(engine.getState().playback?.mainIndex).toBe(0);
+    engine.timelineStop();
+    engine.reportAudioPlayhead(25);
+    expect(engine.getState().playback?.mainIndex).toBe(1);
+  });
+});

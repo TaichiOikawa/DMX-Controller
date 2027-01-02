@@ -238,6 +238,7 @@ export function TimelineView({ active }: { active: boolean }) {
 
       {/* トラックビュー（左ヘッダ列 + 横スクロールの時間軸エリア。t=0 を全トラックで揃える） */}
       <div
+        data-timeline-scroll
         ref={scrollRef}
         onScroll={(e) => {
           savedScrollLeft.current = e.currentTarget.scrollLeft;
